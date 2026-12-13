@@ -26,6 +26,12 @@ Repository = "https://github.com/imshivamb/unship"
 [project.scripts]
 unship = "unship.cli:main"
 
+[project.entry-points."unship.collectors"]
+recorder = "unship.collect.recorder_files:RecorderFilesCollector"
+
+[project.entry-points."unship.analyzers"]
+python = "unship.analyze.static_graph:PythonAnalyzer"
+
 [build-system]
 requires = ["uv_build>=0.12,<0.13"]
 build-backend = "uv_build"

@@ -19,9 +19,11 @@ Rules:
 import ast
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
+from unship.analyze.python_dependencies import declared_dependencies
+from unship.model import ExternalUse, FlagCheck, Function, Ref, Route, StaticModel
 from unship.policy import Project
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
@@ -39,79 +41,6 @@ CONFIG_GLOBS = (
 # Tests of the automation itself mention app symbols and routes as data; they do not test
 # the app and are never removed with it.
 SQL_TABLE = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+([a-z_][a-z0-9_]*)", re.IGNORECASE)
-
-
-@dataclass
-class Function:
-    symbol: str
-    module: str
-    qualname: str
-    file: str
-    line: int  # the ``def`` line
-    first_line: int  # first decorator line, as in ``co_firstlineno``
-    class_symbol: str | None
-    keep_marker: bool
-    tables: frozenset[str]
-
-
-@dataclass(frozen=True)
-class Ref:
-    source: str  # function symbol, or "<module>:<module name>" for module-level code
-    target: str  # "module:name" (function, class or global) or a module name
-    file: str
-    line: int
-    flag: tuple[str, bool] | None = None  # (flag, branch value) when inside a flag check
-    main_block: bool = False
-
-
-@dataclass(frozen=True)
-class Route:
-    method: str
-    path: str
-    handler: str
-    file: str
-    line: int
-
-
-@dataclass(frozen=True)
-class FlagCheck:
-    name: str
-    default: bool
-    source: str
-    file: str
-    line: int
-
-
-@dataclass(frozen=True)
-class ExternalUse:
-    package: str  # top-level import name
-    source: str
-    file: str
-    line: int
-
-
-@dataclass
-class StaticModel:
-    functions: dict[str, Function] = field(default_factory=dict)
-    classes: dict[str, list[str]] = field(default_factory=dict)  # class symbol -> methods
-    module_globals: dict[str, set[str]] = field(default_factory=dict)
-    modules: dict[str, str] = field(default_factory=dict)  # module -> file
-    refs: list[Ref] = field(default_factory=list)
-    routes: list[Route] = field(default_factory=list)
-    flag_checks: list[FlagCheck] = field(default_factory=list)
-    external_uses: list[ExternalUse] = field(default_factory=list)
-    dynamic_modules: dict[str, list[int]] = field(default_factory=dict)
-    entry_modules: dict[str, str] = field(default_factory=dict)  # module -> why
-    entry_functions: dict[str, str] = field(default_factory=dict)  # symbol -> why
-    config_text: dict[str, str] = field(default_factory=dict)  # file -> text
-    packages: set[str] = field(default_factory=set)  # top-level packages analyzed
-    flag_check: str | None = None  # ``module:function`` that reads a flag
-
-    def module_source(self, module: str) -> str:
-        return f"<module>:{module}"
-
-    def functions_in(self, module: str) -> list[Function]:
-        return [f for f in self.functions.values() if f.module == module]
 
 
 def module_name(path: Path, root: Path) -> str:
@@ -141,7 +70,19 @@ def analyze(root: Path, project: Project) -> StaticModel:
         _Visitor(model, module, rel, imports).visit_module(tree)
         _routes(model, module, tree, rel)
     _config_entries(model, root)
+    model.test_symbols, model.test_routes = collect_test_references(root, model, project)
+    model.dependencies = declared_dependencies(root)
     return model
+
+
+class PythonAnalyzer:
+    """The Python Analyzer plugin: ``ast`` over the project's source packages."""
+
+    name = "python"
+
+    def analyze(self, root: Path, project: Project) -> StaticModel:
+        """Build the static model of ``root``."""
+        return analyze(root, project)
 
 
 # -- inventory -----------------------------------------------------------------------------
@@ -518,12 +459,6 @@ def _config_entries(model: StaticModel, root: Path) -> None:
                     symbol = f"{module}:{name}"
                     if symbol in model.functions:
                         model.entry_functions.setdefault(symbol, f"named in {rel}")
-
-
-def mentioned_in_config(model: StaticModel, word: str) -> list[str]:
-    """Config files that mention ``word`` as a whole word."""
-    pattern = re.compile(rf"(?<![\w.-]){re.escape(word)}(?![\w-])", re.IGNORECASE)
-    return sorted(rel for rel, text in model.config_text.items() if pattern.search(text))
 
 
 # -- references from tests --------------------------------------------------------------------

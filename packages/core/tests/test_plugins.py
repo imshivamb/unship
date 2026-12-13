@@ -56,7 +56,7 @@ def test_a_third_party_collector_feeds_the_scan(site, tmp_path, capsys) -> None:
         ]
     )  # fmt: skip
     assert code == 0
-    result = json.loads((tmp_path / "out" / "candidates.json").read_text())
+    result = json.loads((tmp_path / "out" / "evidence.json").read_text())
     assert result["status"] == "insufficient_evidence"  # the collector gave no usage at all
     assert result["problems"][0] == "telemetry gap in the observation window"
     assert result["problems"][1].startswith("too little traffic: 0 requests")

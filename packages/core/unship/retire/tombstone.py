@@ -2,7 +2,7 @@
 
 Run with::
 
-    unship tombstone --candidates var/unship/candidates.json \\
+    unship tombstone --evidence var/unship/evidence.json \\
         --item "GET /stats/year-in-review" [--out var/unship/tombstone.md]
 
 Endpoints and helper functions are tombstoned first. Dependencies, the stale flag and the
@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from unship.analyze.static_graph import analyze
+from unship.evidence import items_with
 from unship.policy import Project, load_policy
 
 DIRECT_KINDS = ("dependency", "flag", "image")
@@ -54,7 +55,7 @@ def write_registry(repo: Path, project: Project, registry: dict[str, dict[str, A
 
 def apply_tombstone(
     repo: Path,
-    candidates: dict[str, Any],
+    document: dict[str, Any],
     item: str,
     mode: str,
     now: datetime,
@@ -62,7 +63,7 @@ def apply_tombstone(
     project: Project,
 ) -> dict[str, Any]:
     """Decorate the item's code with ``@tombstoned`` and add its registry entry."""
-    candidate = next((c for c in candidates.get("candidates", []) if c["symbol"] == item), None)
+    candidate = next((c for c in items_with(document, "candidate") if c["symbol"] == item), None)
     if candidate is None:
         raise TombstoneError(f"{item!r} is not a current candidate")
     if candidate["kind"] in DIRECT_KINDS:
@@ -96,7 +97,7 @@ def apply_tombstone(
         "mode": mode,
         "since": now.isoformat(timespec="seconds"),
         "reason": "no requests and no calls in the observation window "
-        f"{candidates['window']['start']} to {candidates['window']['end']}",
+        f"{document['window']['start']} to {document['window']['end']}",
     }
     write_registry(repo, project, registry)
     grace_ends = now.timestamp() + grace_days * 86400
@@ -192,9 +193,11 @@ def render(summary: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
     parser = argparse.ArgumentParser(description="Tombstone one usage-map candidate.")
-    parser.add_argument("--candidates", type=Path, default=Path("var/unship/candidates.json"))
+    parser.add_argument("--evidence", type=Path, default=Path("var/unship/evidence.json"))
     parser.add_argument("--item", required=True, help="candidate symbol, e.g. 'GET /path'")
-    parser.add_argument("--policy", type=Path, default=Path(".unship/policy.yml"))
+    parser.add_argument(
+        "--policy", type=Path, default=None, help="default: <repo>/.unship/policy.yml"
+    )
     parser.add_argument("--repo", type=Path, default=Path("."))
     parser.add_argument(
         "--mode",
@@ -207,11 +210,11 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, default=None, help="write the pull request section here"
     )
     args = parser.parse_args(argv)
-    policy = load_policy(args.policy)
+    policy = load_policy(args.policy or args.repo / ".unship/policy.yml")
     try:
         summary = apply_tombstone(
             args.repo,
-            json.loads(args.candidates.read_text()),
+            json.loads(args.evidence.read_text()),
             args.item,
             args.mode or policy.tombstone_mode,
             args.now or datetime.now(UTC),

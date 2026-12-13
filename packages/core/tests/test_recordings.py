@@ -43,10 +43,10 @@ def test_generated_recording_feeds_the_mapper_with_a_recorded_window(tmp_path) -
             "0m",
         ]
     )
-    data = json.loads((report / "candidates.json").read_text())
+    data = json.loads((report / "evidence.json").read_text())
     assert code == 0 and data["status"] == "ok", data["problems"]
     assert data["window"]["start"] == events[0]["started_at"][:19] + "+00:00"
-    assert data["evidence"]["requests"] == 601 and data["evidence"]["gaps"] == []
+    assert data["usage"]["requests"] == 601 and data["usage"]["gaps"] == []
 
 
 def test_other_sources(tmp_path, capsys) -> None:

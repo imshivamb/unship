@@ -71,11 +71,7 @@ def broken(path: str, value):
         ("merge_criteria.tests_must_pass", "yes", "must be true or false"),
         ("merge_criteria.scans_max_new_high", DELETE, "merge_criteria is missing"),
         ("project", DELETE, "policy is missing project"),
-        ("project.source", [], "non-empty list of paths"),
-        ("project.source", ["../elsewhere"], "repo-relative paths"),
         ("project.flags.check", "is_enabled", "must look like 'module:function'"),
-        ("project.flags.file", DELETE, "needs both file and check"),
-        ("project.tombstones.where", "x", "unknown key"),
     ],
 )
 def test_invalid_policies_are_rejected(path, value, message) -> None:

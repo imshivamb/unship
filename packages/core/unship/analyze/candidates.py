@@ -28,6 +28,7 @@ escalated to a human. Tombstoned code is never proposed again as a fresh candida
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -40,6 +41,7 @@ from unship import plugins
 from unship.analyze.evidence import Evidence, Gap, build_evidence
 from unship.analyze.git_history import line_changed_at
 from unship.analyze.static_graph import PythonAnalyzer
+from unship.evidence import FILE_NAME, build_document
 from unship.model import Ref, StaticModel, mentioned_in_config
 from unship.policy import Policy, load_policy, parse_duration
 from unship.retire.tombstone import PHASE_RULE
@@ -122,6 +124,7 @@ def map_usage(
         tombstoned = {s for entry in registry.values() for s in entry["symbols"]}
         model = (analyzer or PythonAnalyzer()).analyze(repo, project)
         _Classifier(repo, model, evidence, policy, now, list(open_refs), tombstoned).run(result)
+        result["alive"] = _alive(model, evidence)
     result["candidates"] = sorted(
         result["candidates"]
         + [
@@ -147,6 +150,36 @@ def map_usage(
         ]
     )
     return result
+
+
+def _alive(model: StaticModel, evidence: Evidence) -> list[dict[str, Any]]:
+    """Routes with requests and functions with calls in the window: the usage that keeps
+    code alive, so a lookup can say why a symbol must stay."""
+    out = []
+    for route in model.routes:
+        count = evidence.requests.get((route.method, route.path), 0)
+        if count:
+            symbol = f"{route.method} {route.path}"
+            detail = f"{count} requests in the observation window"
+            out.append(_alive_entry("endpoint", symbol, route.file, route.line, detail, count, 0))
+    for symbol, fn in model.functions.items():
+        calls = evidence.calls.get(symbol, 0)
+        if calls:
+            detail = f"{calls} calls in the observation window"
+            out.append(_alive_entry("function", symbol, fn.file, fn.line, detail, 0, calls))
+    return out
+
+
+def _alive_entry(kind, symbol, file, line, detail, requests, calls) -> dict[str, Any]:
+    evidence = {"requests": requests} if kind == "endpoint" else {"calls": calls}
+    return {
+        "kind": kind,
+        "symbol": symbol,
+        "file": file,
+        "line": line,
+        "detail": detail,
+        "evidence": evidence,
+    }
 
 
 def head_commit(repo: Path) -> str | None:
@@ -873,11 +906,14 @@ def _json_key_line(path: Path, key: str) -> int:
 # -- outputs ------------------------------------------------------------------------------------
 
 
-def write_outputs(result: dict[str, Any], out: Path) -> tuple[Path, Path]:
-    """Write ``candidates.json`` and ``usage-report.md`` into ``out``."""
+def write_outputs(
+    result: dict[str, Any], out: Path, document: dict[str, Any] | None = None
+) -> tuple[Path, Path]:
+    """Write the evidence document (``evidence.json``) and ``usage-report.md`` into ``out``."""
     out.mkdir(parents=True, exist_ok=True)
-    data = out / "candidates.json"
-    data.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    data = out / FILE_NAME
+    document = document or build_document(result)
+    data.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
     report = out / "usage-report.md"
     report.write_text(render_report(result))
     return data, report
@@ -989,7 +1025,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--recordings", default="recordings", help="usage source for the collector")
     parser.add_argument("--collector", default="recorder", help="Collector plugin name")
     parser.add_argument("--analyzer", default="python", help="Analyzer plugin name")
-    parser.add_argument("--policy", type=Path, default=Path(".unship/policy.yml"))
+    parser.add_argument(
+        "--repo-name",
+        default=os.environ.get("GITHUB_REPOSITORY"),
+        help="owner/name on the code host (default: $GITHUB_REPOSITORY)",
+    )
+    parser.add_argument(
+        "--policy", type=Path, default=None, help="default: <repo>/.unship/policy.yml"
+    )
     parser.add_argument("--repo", type=Path, default=Path("."))
     parser.add_argument("--out", type=Path, default=Path("var/unship"))
     parser.add_argument("--now", type=datetime.fromisoformat, default=None)
@@ -1025,10 +1068,15 @@ def main(argv: list[str] | None = None) -> int:
             print("error: no recorder start marker in the recordings", file=sys.stderr)
             return 2
         observation = now - min(starts)
-    policy = load_policy(args.policy).with_windows(observation=observation, recency=args.recency)
+    policy = load_policy(args.policy or args.repo / ".unship/policy.yml").with_windows(
+        observation=observation, recency=args.recency
+    )
     open_refs = json.loads(args.open_refs.read_text()) if args.open_refs else []
     result = map_usage(args.repo, events, policy, now, open_refs, analyzer)
-    data, report = write_outputs(result, args.out)
+    document = build_document(
+        result, repo_name=args.repo_name, analyzer=args.analyzer, collector=args.collector
+    )
+    data, report = write_outputs(result, args.out, document)
     print(
         f"{result['status']}: {len(result['candidates'])} candidates, "
         f"{len(result['escalated'])} escalated, {len(result['skipped'])} skipped"

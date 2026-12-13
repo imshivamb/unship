@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/imshivamb/unship/schema/evidence.v1.json",
+  "title": "Unship evidence document, version 1",
+  "description": "What Unship knows about every item in one repository at one commit. The CLI, the MCP tools and every Reporter read this document.",
+  "type": "object",
+  "required": ["schema", "tool", "generated_at", "repo", "mode", "windows", "window", "status", "problems", "usage", "items", "tombstones"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "unship.evidence/v1"},
+    "tool": {
+      "type": "object",
+      "required": ["name", "version", "analyzer", "collector"],
+      "properties": {
+        "name": {"const": "unship"},
+        "version": {"type": "string"},
+        "analyzer": {"type": "string"},
+        "collector": {"type": "string"}
+      }
+    },
+    "generated_at": {"type": "string", "format": "date-time"},
+    "repo": {
+      "type": "object",
+      "required": ["name", "commit"],
+      "properties": {
+        "name": {"type": ["string", "null"], "description": "owner/name on the code host, when known."},
+        "commit": {"type": ["string", "null"], "description": "The analyzed commit; null outside git."}
+      }
+    },
+    "mode": {"enum": ["report-only", "supervised", "hands-off"]},
+    "windows": {
+      "type": "object",
+      "required": ["observation", "recency", "grace"],
+      "properties": {
+        "observation": {"type": "string"},
+        "recency": {"type": "string"},
+        "grace": {"type": "string"}
+      }
+    },
+    "window": {"$ref": "#/$defs/interval"},
+    "status": {"enum": ["ok", "insufficient_evidence"]},
+    "problems": {"type": "array", "items": {"type": "string"}},
+    "usage": {
+      "type": "object",
+      "required": ["requests", "min_requests", "routes_with_traffic", "runs", "gaps"],
+      "properties": {
+        "requests": {"type": "integer", "minimum": 0},
+        "min_requests": {"type": "integer", "minimum": 0},
+        "routes_with_traffic": {"type": "integer", "minimum": 0},
+        "runs": {"type": "array", "items": {"type": "object"}},
+        "gaps": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "tombstones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "item", "kind", "decision"],
+        "properties": {
+          "decision": {"enum": ["waiting", "resurrect", "hard-delete", "escalate"]}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "interval": {
+      "type": "object",
+      "required": ["start", "end"],
+      "properties": {
+        "start": {"type": "string", "format": "date-time"},
+        "end": {"type": "string", "format": "date-time"}
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "kind", "symbol", "location", "verdict", "reason", "detail", "evidence"],
+      "properties": {
+        "id": {"type": "string", "description": "kind:symbol; stable across runs."},
+        "kind": {"enum": ["endpoint", "function", "flag", "dependency", "image"]},
+        "symbol": {"type": "string"},
+        "location": {
+          "type": "object",
+          "required": ["file", "line"],
+          "properties": {"file": {"type": "string"}, "line": {"type": "integer", "minimum": 1}}
+        },
+        "verdict": {
+          "enum": ["candidate", "escalated", "protected", "alive"],
+          "description": "candidate: safe to propose. escalated: a human must decide. protected: never proposed. alive: has usage."
+        },
+        "reason": {"type": "string", "description": "A stable code, e.g. no-usage, protected-policy, never-ran-live-referenced, has-usage."},
+        "detail": {"type": "string"},
+        "evidence": {"type": "object"},
+        "phase": {"enum": ["tombstone", "remove", "hard-delete"]},
+        "confidence": {"enum": ["high", "medium", "low"]},
+        "includes": {"type": "array", "items": {"type": "string"}},
+        "test_refs": {"type": "array", "items": {"type": "string"}},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "caveats": {"type": "array", "items": {"type": "string"}}
+      },
+      "if": {"properties": {"verdict": {"const": "candidate"}}},
+      "then": {"required": ["phase", "confidence", "includes", "test_refs", "warnings", "caveats"]}
+    }
+  }
+}

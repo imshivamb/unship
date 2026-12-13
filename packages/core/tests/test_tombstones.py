@@ -18,6 +18,7 @@ from traffic.generate import main as generate_main
 from unship.analyze.candidates import evaluate_tombstones, map_usage
 from unship.analyze.evidence import load_events
 from unship.analyze.static_graph import analyze
+from unship.evidence import build_document
 from unship.policy import load_policy
 from unship.retire.tombstone import PHASE_RULE, TombstoneError, apply_tombstone
 from unship.watch.resurrect import explanation, hit_evidence, resurrect
@@ -30,22 +31,42 @@ NOW = datetime(2026, 10, 6, 12, 0, tzinfo=UTC)
 AUTH = {"Authorization": f"Bearer {token_for(USERS[1][0])}"}
 CANDIDATES = {
     "window": {"start": "2026-10-06T11:00:00+00:00", "end": "2026-10-06T12:00:00+00:00"},
-    "candidates": [
+    "items": [
         {
+            "verdict": "candidate",
             "kind": "endpoint",
             "symbol": ITEM,
             "phase": "tombstone",
             "evidence": {"handler": "app.routes.stats:year_in_review"},
         },
         {
+            "verdict": "candidate",
             "kind": "function",
             "symbol": "app.services.urls:canonical_url",
             "phase": "tombstone",
             "evidence": {},
         },
-        {"kind": "dependency", "symbol": "openpyxl", "phase": "remove", "evidence": {}},
-        {"kind": "flag", "symbol": "search_ranking_v2", "phase": "remove", "evidence": {}},
-        {"kind": "image", "symbol": "Dockerfile", "phase": "remove", "evidence": {}},
+        {
+            "verdict": "candidate",
+            "kind": "dependency",
+            "symbol": "openpyxl",
+            "phase": "remove",
+            "evidence": {},
+        },
+        {
+            "verdict": "candidate",
+            "kind": "flag",
+            "symbol": "search_ranking_v2",
+            "phase": "remove",
+            "evidence": {},
+        },
+        {
+            "verdict": "candidate",
+            "kind": "image",
+            "symbol": "Dockerfile",
+            "phase": "remove",
+            "evidence": {},
+        },
     ],
 }
 
@@ -357,7 +378,8 @@ def test_year_in_review_tombstoned_hit_in_rare_mode_then_resurrected(tmp_path) -
     assert ITEM in {c["symbol"] for c in before["candidates"]}
 
     # 2. Tombstone it as a code change, then serve the tombstoned tree.
-    summary = apply_tombstone(repo, before, ITEM, "observe", datetime.now(UTC), 7, SHELF_PROJECT)
+    document = build_document(before)
+    summary = apply_tombstone(repo, document, ITEM, "observe", datetime.now(UTC), 7, SHELF_PROJECT)
     second = tmp_path / "rec2"
     server = Server(
         repo,

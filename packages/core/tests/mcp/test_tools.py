@@ -52,16 +52,17 @@ def test_read_tools_report_the_seeded_repo_and_change_nothing(workspace) -> None
     assert "10 candidates, 1 escalated" in candidates["summary"]
 
     dead = get_item_evidence(workspace, "app.services.spreadsheets:build_workbook")
-    assert dead["data"]["list"] == "candidates"
+    assert dead["data"]["verdict"] == "candidate"
     assert dead["data"]["entry"]["symbol"] == "GET /collections/{collection_id}/export.xlsx"
     escalated = get_item_evidence(workspace, "app.routes.export:neutralize_formula")
-    assert escalated["data"]["list"] == "escalated"
+    assert escalated["data"]["verdict"] == "escalated"
     protected = get_item_evidence(workspace, "GET /admin/billing/invoices")
     assert protected["data"]["entry"]["reason"] == "protected-policy"
     in_module = get_item_evidence(workspace, "app.middleware.recorder:principal")
     assert in_module["data"]["entry"]["symbol"] == "app.middleware.recorder:*"
     live = get_item_evidence(workspace, "GET /search")
-    assert not live["ok"] and "live or unknown" in live["summary"]
+    assert live["ok"] and live["data"]["verdict"] == "alive"
+    assert live["data"]["entry"]["evidence"]["requests"] > 0
 
     decisions = get_tombstone_decisions(workspace, now="2026-10-06T12:00:00+00:00")
     assert decisions["ok"] and decisions["data"]["decisions"] == []
@@ -98,7 +99,7 @@ def test_write_tools_refuse_unsafe_requests(writable) -> None:
     )
     assert "escalated to a human" in summary("app.routes.export:neutralize_formula")
     assert "removed directly" in summary("openpyxl")
-    assert "is not in the last report" in summary("GET /search")
+    assert "is alive" in summary("GET /search")
     assert "not a top-level candidate" in summary("app.services.spreadsheets:build_workbook")
 
     resurrect = apply_resurrection_tool(writable, "ts-unknown")
@@ -117,7 +118,7 @@ def test_report_only_mode_and_stale_reports_refuse_writes(writable) -> None:
     git(writable.repo, "commit", "-q", "-m", "newer")
     result = apply_tombstone_tool(writable, ITEM)
     assert not result["ok"]
-    assert "Run the usage mapper again on the current commit" in result["summary"]
+    assert "Run unship scan again on the current commit" in result["summary"]
     assert result["data"]["head"] != result["data"]["report_commit"]
 
 

@@ -6,6 +6,7 @@ import json
 import subprocess
 from datetime import datetime, timedelta
 
+import jsonschema
 import pytest
 from fastapi.testclient import TestClient
 
@@ -18,6 +19,7 @@ from traffic.generate import TrafficGenerator, in_process_sender
 from unship.analyze.candidates import main, map_usage, render_report
 from unship.analyze.evidence import load_events
 from unship.analyze.static_graph import analyze
+from unship.evidence import SCHEMA_FILE, find, items_with
 from unship.policy import load_policy
 
 # Asserts the seeded demo state in demo/seeded_cruft.md (see pyproject markers).
@@ -186,8 +188,17 @@ def test_cli_outputs_are_deterministic(recording, tmp_path, capsys) -> None:
     ]
     main([*args, "--out", str(tmp_path / "a")])
     main([*args, "--out", str(tmp_path / "b")])
-    for name in ("candidates.json", "usage-report.md"):
+    for name in ("evidence.json", "usage-report.md"):
         assert (tmp_path / "a" / name).read_text() == (tmp_path / "b" / name).read_text()
-    data = json.loads((tmp_path / "a" / "candidates.json").read_text())
+    data = json.loads((tmp_path / "a" / "evidence.json").read_text())
+    jsonschema.validate(data, json.loads(SCHEMA_FILE.read_text()))
     assert data["status"] == "ok" and data["windows"]["recency"] == "0s"
+    truth = {(c["kind"], c["symbol"]) for c in CASES if c["expected"] in CANDIDATE_VALUES}
+    proposed = {(i["kind"], i["symbol"]) for i in items_with(data, "candidate")}
+    included = {("function", s) for i in items_with(data, "candidate") for s in i["includes"]}
+    assert proposed | included == truth
+    # Live code is in the document with the usage that keeps it, so a lookup can say why.
+    assert find(data, "GET /collections")["verdict"] == "alive"
+    assert find(data, "app.services.pocket:parse_pocket_export")["verdict"] == "candidate"
+    assert find(data, "POST /webhooks/payments")["reason"] == "protected-policy"
     assert "candidates" in capsys.readouterr().out

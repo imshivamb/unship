@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/imshivamb/unship/schema/usage-events.v1.json",
+  "title": "Unship usage event, version 1",
+  "description": "One line of usage, as every Collector returns it. A run starts with unship.start and ends with unship.stop; unship.calls intervals tile the run without gaps. Collectors may add fields.",
+  "type": "object",
+  "required": ["v", "type", "instance", "ts"],
+  "properties": {
+    "v": {"const": 1},
+    "type": {
+      "enum": ["unship.start", "unship.request", "unship.calls", "unship.tombstone_hit", "unship.stop"]
+    },
+    "instance": {"type": "string", "minLength": 1, "description": "One running app instance."},
+    "ts": {"type": "string", "format": "date-time"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"type": {"const": "unship.start"}}},
+      "then": {
+        "required": ["started_at"],
+        "properties": {
+          "started_at": {"type": "string", "format": "date-time"},
+          "snapshot": {
+            "type": "object",
+            "required": ["ref", "scope"],
+            "properties": {"ref": {"type": "string"}, "scope": {"enum": ["instance", "shared"]}}
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "unship.request"}}},
+      "then": {
+        "required": ["method", "path", "route", "response"],
+        "properties": {
+          "method": {"type": "string"},
+          "path": {"type": "string"},
+          "route": {"type": ["string", "null"], "description": "The route template, or null when no route matched."},
+          "response": {
+            "type": "object",
+            "required": ["status"],
+            "properties": {"status": {"type": "integer"}}
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "unship.calls"}}},
+      "then": {
+        "required": ["interval_start", "interval_end", "counts"],
+        "properties": {
+          "interval_start": {"type": "string", "format": "date-time"},
+          "interval_end": {"type": "string", "format": "date-time"},
+          "counts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["function", "calls"],
+              "properties": {
+                "function": {"type": "string", "description": "module:qualname"},
+                "calls": {"type": "integer", "minimum": 0}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"type": {"const": "unship.tombstone_hit"}}},
+      "then": {
+        "required": ["id", "symbol", "mode"],
+        "properties": {
+          "id": {"type": "string"},
+          "symbol": {"type": "string"},
+          "mode": {"enum": ["observe", "block"]}
+        }
+      }
+    }
+  ]
+}

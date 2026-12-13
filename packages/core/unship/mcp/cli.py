@@ -32,7 +32,7 @@ def dumps(result: dict) -> str:
 def workspace_arguments(parser: argparse.ArgumentParser) -> None:
     """Options shared with the MCP server: where the repo and the CI artifacts are."""
     parser.add_argument("--repo", type=Path, default=Path("."))
-    parser.add_argument("--candidates", type=Path, default=None)
+    parser.add_argument("--evidence", type=Path, default=None)
     parser.add_argument("--recordings", type=Path, default=None)
     parser.add_argument("--replay-report", type=Path, default=None)
     parser.add_argument("--policy", type=Path, default=None)
@@ -41,7 +41,7 @@ def workspace_arguments(parser: argparse.ArgumentParser) -> None:
 def workspace_from(args: argparse.Namespace) -> Workspace:
     return Workspace.at(
         args.repo,
-        candidates=args.candidates,
+        evidence=args.evidence,
         recordings=args.recordings,
         replay_report=args.replay_report,
         policy=args.policy,

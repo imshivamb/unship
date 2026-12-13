@@ -22,7 +22,6 @@ def test_repo_policy_loads() -> None:
     assert policy.protected_path_reason("app/routes/billing.py").startswith(
         "app/routes/billing.py:"
     )
-    assert "recorder" in policy.protected_path_reason("app/middleware/recorder.py")
     assert policy.protected_path_reason("app/db/migrations/0001.py")
     assert policy.protected_path_reason("app/routes/items.py") is None
     assert policy.public_route_reason("GET", "/shared/{token}")

@@ -35,10 +35,10 @@ def record(directory: Path, db: Path, session) -> Path:
     with pytest.MonkeyPatch.context() as mp:
         mp.delenv("SHELF_SEED_KEY", raising=False)
         mp.setenv("SHELF_DB", str(db))
-        mp.setenv("SHELF_RECORDING", "file")
-        mp.setenv("SHELF_RECORDING_DIR", str(directory))
-        mp.setenv("SHELF_REDACTION_KEY", "replay-test")
-        mp.setenv("SHELF_SNAPSHOT_REF", "seed:7")
+        mp.setenv("UNSHIP_RECORDING", "file")
+        mp.setenv("UNSHIP_RECORDING_DIR", str(directory))
+        mp.setenv("UNSHIP_REDACTION_KEY", "replay-test")
+        mp.setenv("UNSHIP_SNAPSHOT_REF", "seed:7")
         with connect(db) as conn:
             seed(conn)
         client = TestClient(create_app())

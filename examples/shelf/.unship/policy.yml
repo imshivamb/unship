@@ -11,9 +11,6 @@ project:
   flags:
     file: app/flags.json
     check: app.flags:is_enabled
-  tombstones:
-    registry: app/tombstones.json
-    import: from app.tombstones import tombstoned
 
 windows:
   observation: 30d  # zero requests and zero calls over this whole window
@@ -30,12 +27,8 @@ protected_paths:
     reason: payments and the payment provider webhook
   - glob: "**/migrations/**"
     reason: database migrations
-  - glob: app/middleware/**
-    reason: the recorder itself; it is not call-counted, so it would look unused
   - glob: app/replay_app.py
     reason: replay harness entry point; it never serves production traffic
-  - glob: app/tombstones.py
-    reason: tombstone mechanism; its wrappers run only when tombstoned code is called
 
 public_routes:
   - route: GET /shared/{token}
@@ -44,7 +37,7 @@ public_routes:
 tombstones:
   # observe: tombstoned code keeps serving and every call is logged as a hit.
   # block: every call is logged and answered with 410 Gone.
-  # Changing this affects only new tombstones; existing entries in app/tombstones.json
+  # Changing this affects only new tombstones; existing entries in .unship/tombstones.json
   # keep the mode they were created with.
   mode: observe
 

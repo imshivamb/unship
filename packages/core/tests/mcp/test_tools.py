@@ -59,8 +59,8 @@ def test_read_tools_report_the_seeded_repo_and_change_nothing(workspace) -> None
     assert escalated["data"]["verdict"] == "escalated"
     protected = get_item_evidence(workspace, "GET /admin/billing/invoices")
     assert protected["data"]["entry"]["reason"] == "protected-policy"
-    in_module = get_item_evidence(workspace, "app.middleware.recorder:principal")
-    assert in_module["data"]["entry"]["symbol"] == "app.middleware.recorder:*"
+    in_module = get_item_evidence(workspace, "app.replay_app:create_replay_app")
+    assert in_module["data"]["entry"]["symbol"] == "app.replay_app:*"
     live = get_item_evidence(workspace, "GET /search")
     assert live["ok"] and live["data"]["verdict"] == "alive"
     assert live["data"]["entry"]["evidence"]["requests"] > 0
@@ -82,14 +82,14 @@ def test_apply_tombstone_edits_the_working_tree_and_never_commits(writable) -> N
     assert result["ok"], result["summary"]
     assert result["data"]["changed_files"] == [
         ".unship/audit.jsonl",
+        ".unship/tombstones.json",
         "app/routes/stats.py",
-        "app/tombstones.json",
     ]
     assert "Nothing is committed" in result["summary"]
     assert "## Tombstone: `GET /stats/year-in-review`" in result["data"]["mr_section"]
     assert git(writable.repo, "rev-list", "--count", "HEAD") == commits
     status = git(writable.repo, "status", "--porcelain")
-    assert "app/routes/stats.py" in status and "app/tombstones.json" in status
+    assert "app/routes/stats.py" in status and ".unship/tombstones.json" in status
 
     # The change is in the audit trail, tied to the evidence it was made on.
     (entry,) = audit.read(writable.repo / audit.AUDIT_FILE)

@@ -5,8 +5,8 @@ import re
 from pathlib import Path
 
 import pytest
+from unship.collect.recorder import Redactor
 
-from app.middleware.redact import Redactor
 from app.seed import USERS, share_token_for, token_for
 from traffic.record_sample import SAMPLE_DIR, SAMPLE_REDACTION_KEY
 

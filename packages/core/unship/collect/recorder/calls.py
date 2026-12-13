@@ -1,8 +1,8 @@
 """Function-level call counting with ``sys.monitoring`` (PEP 669), not line tracing.
 
-Only ``PY_START`` (function entry) is watched. Code outside the app package, and the
-recording code itself, is switched off with ``DISABLE`` on its first call, so library
-code costs one callback per function for the life of the process.
+Only ``PY_START`` (function entry) is watched. Code outside the app's packages is switched
+off with ``DISABLE`` on its first call, so library code (Unship included) costs one
+callback per function for the life of the process.
 """
 
 import sys
@@ -16,11 +16,14 @@ TOOL_NAME = "unship-calls"
 
 
 class CallCounter:
-    """Counts entries into each function defined under ``package_dir``."""
+    """Counts entries into each function defined under the given package directories."""
 
-    def __init__(self, package_dir: Path, exclude: tuple[Path, ...] = ()) -> None:
-        self._root = package_dir.resolve().parent
-        self._prefix = f"{package_dir.resolve()}/"
+    def __init__(self, packages: list[Path], exclude: tuple[Path, ...] = ()) -> None:
+        if not packages:
+            raise ValueError("call counting needs at least one package directory")
+        # (file prefix, import root): module names are relative to the package's parent.
+        self._packages = [(f"{p.resolve()}/", p.resolve().parent) for p in packages]
+        self._prefixes = tuple(prefix for prefix, _ in self._packages)
         self._exclude = tuple(f"{p.resolve()}/" for p in exclude)
         self._counts: dict[CodeType, int] = {}
         self._lock = threading.Lock()
@@ -47,7 +50,7 @@ class CallCounter:
     def _on_start(self, code: CodeType, _offset: int) -> Any:
         filename = code.co_filename
         if (
-            not filename.startswith(self._prefix)
+            not filename.startswith(self._prefixes)
             or filename.startswith(self._exclude)
             or code.co_name.startswith("<")
         ):
@@ -62,7 +65,8 @@ class CallCounter:
             counts, self._counts = self._counts, {}
         merged: dict[str, dict[str, Any]] = {}
         for code, calls in counts.items():
-            relative = Path(code.co_filename).relative_to(self._root)
+            root = next(r for prefix, r in self._packages if code.co_filename.startswith(prefix))
+            relative = Path(code.co_filename).relative_to(root)
             module = ".".join(relative.with_suffix("").parts).removesuffix(".__init__")
             name = f"{module}:{code.co_qualname}"
             entry = merged.setdefault(

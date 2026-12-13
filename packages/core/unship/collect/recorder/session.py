@@ -4,21 +4,27 @@ A session writes an ``unship.start`` marker, then request lines and periodic
 ``unship.calls`` lines whose intervals tile the session without gaps, then an
 ``unship.stop`` marker. Calls lines are written even when there is no traffic, so the
 usage mapper can tell "nothing was called" from "the recorder was not running".
+
+Use it from an ASGI app's lifespan::
+
+    recording = Recording.from_env(packages=[Path(__file__).parent])
+    async with recording.running(app_version="1.0"):
+        yield
 """
 
 import asyncio
+import contextlib
 import os
 import threading
+from collections.abc import AsyncIterator
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from app import tombstones
-from app.middleware.calls import CallCounter
-from app.middleware.redact import Redactor
-from app.middleware.sink import EventLog, RecordingConfig, now_iso
-
-APP_DIR = Path(__file__).resolve().parents[1]
+from unship.collect.recorder.calls import CallCounter
+from unship.collect.recorder.redact import Redactor
+from unship.collect.recorder.sink import EventLog, RecordingConfig, now_iso
+from unship.runtime import tombstones
 
 # (seq, ASGI scope) of the request being served, set by the request recorder.
 CURRENT_REQUEST: ContextVar[tuple[int, dict[str, Any]] | None] = ContextVar(
@@ -27,22 +33,45 @@ CURRENT_REQUEST: ContextVar[tuple[int, dict[str, Any]] | None] = ContextVar(
 
 
 class Recording:
-    """Owns the event log and redactor for one app instance while it serves traffic."""
+    """Owns the event log and redactor for one app instance while it serves traffic.
 
-    def __init__(self, config: RecordingConfig) -> None:
+    ``packages`` are the app's package directories; calls to functions defined there are
+    counted. ``redactor`` overrides the default redaction rules.
+    """
+
+    def __init__(
+        self,
+        config: RecordingConfig,
+        packages: list[Path],
+        exclude: tuple[Path, ...] = (),
+        redactor: Redactor | None = None,
+    ) -> None:
         self.config = config
-        self.redactor = Redactor(config.redaction_key)
+        self.redactor = redactor or Redactor(config.redaction_key)
         self.log: EventLog | None = None
-        self.counter = CallCounter(APP_DIR, exclude=(APP_DIR / "middleware",))
+        self.counter = CallCounter(packages, exclude=exclude)
         self.requests = 0
         self._interval_start = ""
         self._lock = threading.Lock()
 
     @classmethod
-    def from_env(cls) -> "Recording | None":
+    def from_env(cls, packages: list[Path], **options: Any) -> "Recording | None":
         """A recording configured from the environment, or ``None`` when recording is off."""
         config = RecordingConfig.from_env()
-        return cls(config) if config else None
+        return cls(config, packages, **options) if config else None
+
+    @contextlib.asynccontextmanager
+    async def running(self, app_version: str) -> AsyncIterator["Recording"]:
+        """Record for the lifetime of the block: start, flush on a heartbeat, stop."""
+        self.start(app_version)
+        heartbeat = asyncio.create_task(self.heartbeat())
+        try:
+            yield self
+        finally:
+            heartbeat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await heartbeat
+            self.stop()
 
     @property
     def active(self) -> bool:

@@ -1,15 +1,14 @@
 """Shelf: a team reading-list and bookmarks API."""
 
-import asyncio
-import contextlib
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
+from pathlib import Path
 
 from fastapi import FastAPI
+from unship.collect.recorder import Recording, RequestRecorder
 
+from app.auth import hash_token
 from app.db import init_db
-from app.middleware.recorder import RequestRecorder
-from app.middleware.recording import Recording
 from app.routes import (
     admin,
     billing,
@@ -25,6 +24,7 @@ from app.routes import (
 )
 
 VERSION = "1.4.0"
+APP_DIR = Path(__file__).resolve().parent
 
 
 @asynccontextmanager
@@ -32,26 +32,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Make sure the schema exists, and run the recording session if one is configured."""
     init_db()
     recording: Recording | None = app.state.recording
-    if recording is None:
+    async with recording.running(app_version=VERSION) if recording else nullcontext():
         yield
-        return
-    recording.start(app_version=VERSION)
-    heartbeat = asyncio.create_task(recording.heartbeat())
-    try:
-        yield
-    finally:
-        heartbeat.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await heartbeat
-        recording.stop()
 
 
 def create_app() -> FastAPI:
     """Build the Shelf application with all routers registered."""
     app = FastAPI(title="Shelf", version=VERSION, lifespan=lifespan)
-    app.state.recording = Recording.from_env()
+    app.state.recording = Recording.from_env(packages=[APP_DIR])
     if app.state.recording:
-        app.add_middleware(RequestRecorder, recording=app.state.recording)
+        app.add_middleware(RequestRecorder, recording=app.state.recording, token_hash=hash_token)
 
     for module in (
         users,

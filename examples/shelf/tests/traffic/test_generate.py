@@ -61,9 +61,9 @@ def recorded_run(seeded, tmp_path, monkeypatch):
 
     def run(mode: str, requests: int, seed_value: int = 42):
         directory = tmp_path / f"rec-{mode}"
-        monkeypatch.setenv("SHELF_RECORDING", "file")
-        monkeypatch.setenv("SHELF_RECORDING_DIR", str(directory))
-        monkeypatch.setenv("SHELF_REDACTION_KEY", "k")
+        monkeypatch.setenv("UNSHIP_RECORDING", "file")
+        monkeypatch.setenv("UNSHIP_RECORDING_DIR", str(directory))
+        monkeypatch.setenv("UNSHIP_REDACTION_KEY", "k")
         client = TestClient(create_app())
         generator = TrafficGenerator(in_process_sender(client), mode=mode, seed=seed_value)
         with client:  # counting starts here, after the generator derived its tokens

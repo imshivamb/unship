@@ -90,6 +90,7 @@ def apply_tombstone(
             symbol.split(":")[1],
             ident,
             project.tombstone_import,
+            {Path(source).name for source in project.source},
         )
     registry[ident] = {
         "item": item,
@@ -109,14 +110,16 @@ def apply_tombstone(
     }
 
 
-def _decorate(path: Path, qualname: str, ident: str, import_line: str) -> None:
+def _decorate(
+    path: Path, qualname: str, ident: str, import_line: str, first_party: set[str]
+) -> None:
     lines = path.read_text().splitlines(keepends=True)
     node = _find_def(ast.parse("".join(lines)), qualname)
     indent = lines[node.lineno - 1][: node.col_offset]
     lines.insert(node.lineno - 1, f'{indent}@tombstoned("{ident}")\n')
     text = "".join(lines)
     if import_line not in text:
-        text = _add_import(text, import_line)
+        text = _add_import(text, import_line, first_party)
     path.write_text(text)
 
 
@@ -137,34 +140,42 @@ def _find_def(tree: ast.Module, qualname: str) -> ast.FunctionDef | ast.AsyncFun
     raise TombstoneError(f"cannot find def {qualname}")
 
 
-def _add_import(text: str, import_line: str) -> str:
-    """Insert ``import_line`` in sorted position among imports from the same top-level
-    package, or as its own group after the last import."""
+def _add_import(text: str, import_line: str, first_party: set[str]) -> str:
+    """Insert ``import_line`` where an isort-style sorter would put it: in sorted order in
+    its section (standard library, third party or first party), or as a new section."""
     target = ast.parse(import_line).body[0]
     if not isinstance(target, ast.ImportFrom) or not target.module:
         raise TombstoneError(f"the tombstone import must be 'from X import Y': {import_line!r}")
-    top = target.module.split(".")[0]
     tree = ast.parse(text)
     imports = [n for n in tree.body if isinstance(n, ast.Import | ast.ImportFrom)]
-    app_imports = [
-        n
-        for n in imports
-        if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == top
-    ]
+    section = _section(target, first_party)
+    same = [n for n in imports if _section(n, first_party) == section]
+    froms = [n for n in same if isinstance(n, ast.ImportFrom)]
+    later_sections = [n for n in imports if _section(n, first_party) > section]
     lines = text.splitlines(keepends=True)
-    after = next((n for n in app_imports if n.module > target.module), None)
+    after = next((n for n in froms if (n.module or "") > target.module), None)
     if after is not None:
-        index = after.lineno - 1
-    elif app_imports:
-        index = app_imports[-1].end_lineno
-    elif imports:
-        index = imports[-1].end_lineno
-        lines.insert(index, "\n")
-        index += 1
+        lines.insert(after.lineno - 1, import_line + "\n")
+    elif same:
+        lines.insert((froms or same)[-1].end_lineno, import_line + "\n")
+    elif later_sections:  # a new section just above the next one
+        lines.insert(later_sections[0].lineno - 1, import_line + "\n\n")
+    elif imports:  # a new section after the last one
+        lines.insert(imports[-1].end_lineno, "\n" + import_line + "\n")
     else:
-        index = 0
-    lines.insert(index, import_line + "\n")
+        lines.insert(0, import_line + "\n")
     return "".join(lines)
+
+
+def _section(node: ast.Import | ast.ImportFrom, first_party: set[str]) -> int:
+    """0 standard library, 1 third party, 2 first party."""
+    if isinstance(node, ast.ImportFrom) and node.level:
+        return 2
+    name = (node.module or "") if isinstance(node, ast.ImportFrom) else node.names[0].name
+    top = name.split(".")[0]
+    if top in first_party:
+        return 2
+    return 0 if top in sys.stdlib_module_names else 1
 
 
 def render(summary: dict[str, Any]) -> str:

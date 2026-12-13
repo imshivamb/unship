@@ -37,11 +37,11 @@ def record_sample(out: Path, requests: int = 200, seed_value: int = SAMPLE_SEED)
         os.environ.pop("SHELF_SEED_KEY", None)
         os.environ.update(
             SHELF_DB=str(db_path),
-            SHELF_RECORDING="file",
-            SHELF_RECORDING_DIR=str(out),
-            SHELF_REDACTION_KEY=SAMPLE_REDACTION_KEY,
-            SHELF_SNAPSHOT_REF="seed:7",
-            SHELF_SNAPSHOT_SCOPE="instance",
+            UNSHIP_RECORDING="file",
+            UNSHIP_RECORDING_DIR=str(out),
+            UNSHIP_REDACTION_KEY=SAMPLE_REDACTION_KEY,
+            UNSHIP_SNAPSHOT_REF="seed:7",
+            UNSHIP_SNAPSHOT_SCOPE="instance",
         )
         with connect(db_path) as conn:
             seed(conn)

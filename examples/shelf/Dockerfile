@@ -2,8 +2,8 @@ FROM python:3.12
 
 ENV PYTHONUNBUFFERED=1 \
     SHELF_DB=/data/shelf.db \
-    SHELF_SNAPSHOT_REF=seed:7 \
-    SHELF_SNAPSHOT_SCOPE=instance
+    UNSHIP_SNAPSHOT_REF=seed:7 \
+    UNSHIP_SNAPSHOT_SCOPE=instance
 
 RUN apt-get update && apt-get install -y \
     build-essential \

@@ -3,12 +3,14 @@
 import json
 from pathlib import Path
 
+import jsonschema
 import pytest
 
 from repo_helpers import copy_working_tree
 from unship.analyze.candidates import main as mapper_main
 from unship.collect.recordings import RecordingError, obtain
 from unship.collect.recordings import main as recordings_main
+from unship.evidence import SCHEMA_FILE
 
 
 def lines(directory: Path) -> list[dict]:
@@ -24,6 +26,9 @@ def test_generated_recording_feeds_the_mapper_with_a_recorded_window(tmp_path) -
     events = lines(out)
     assert events[0]["type"] == "unship.start" and events[-1]["type"] == "unship.stop"
     assert events[0]["snapshot"] == {"ref": "seed:7", "scope": "instance"}
+    schema = json.loads((SCHEMA_FILE.parent / "usage-events.v1.json").read_text())
+    for event in events:
+        jsonschema.validate(event, schema)  # the recorder writes the Collector contract
     requests = [e for e in events if e["type"] == "unship.request"]
     assert len(requests) == 601 and requests[0]["route"] == "/healthz"  # + readiness probe
     assert not list((repo / "var" / "replay" / "worktrees").iterdir())  # cleaned up

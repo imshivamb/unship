@@ -20,19 +20,29 @@ SECRET_KEY_PARTS = (
 PSEUDONYM_KEYS = ("email",)
 
 
-def is_secret_key(name: str) -> bool:
-    """Whether a field or parameter name looks like it holds a credential or payment data."""
-    lowered = name.lower()
-    return any(part in lowered for part in SECRET_KEY_PARTS)
-
-
 class Redactor:
-    """Replaces secrets with a marker and emails with stable keyed pseudonyms."""
+    """Replaces secrets with a marker and personal fields with stable keyed pseudonyms.
 
-    def __init__(self, key: bytes) -> None:
+    ``secret_keys`` are substrings of field names whose values are dropped;
+    ``pseudonym_keys`` are field names whose values become pseudonyms.
+    """
+
+    def __init__(
+        self,
+        key: bytes,
+        secret_keys: tuple[str, ...] = SECRET_KEY_PARTS,
+        pseudonym_keys: tuple[str, ...] = PSEUDONYM_KEYS,
+    ) -> None:
         if not key:
             raise ValueError("redaction key must not be empty")
         self._key = key
+        self._secret_keys = tuple(k.lower() for k in secret_keys)
+        self._pseudonym_keys = tuple(k.lower() for k in pseudonym_keys)
+
+    def is_secret(self, name: str) -> bool:
+        """Whether a field or parameter name looks like it holds a credential."""
+        lowered = name.lower()
+        return any(part in lowered for part in self._secret_keys)
 
     def pseudonym(self, email: str) -> str:
         """HMAC-based stand-in for an email; equal inputs (ignoring case) map to equal outputs."""
@@ -41,11 +51,11 @@ class Redactor:
 
     def value(self, key: str, value: Any) -> Any:
         """Redact one field by name, recursing into nested containers."""
-        if is_secret_key(key):
+        if self.is_secret(key):
             return REDACTED
         if isinstance(value, dict | list):
             return self.json(value)
-        if key.lower() in PSEUDONYM_KEYS and isinstance(value, str):
+        if key.lower() in self._pseudonym_keys and isinstance(value, str):
             return self.pseudonym(value)
         return value
 

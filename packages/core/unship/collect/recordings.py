@@ -78,11 +78,11 @@ def generate(
             db,
             app="main",
             extra_env={
-                "SHELF_RECORDING": "file",
-                "SHELF_RECORDING_DIR": str(out.resolve()),
-                "SHELF_REDACTION_KEY": RECORDING_KEY,
-                "SHELF_SNAPSHOT_REF": SNAPSHOT["ref"],
-                "SHELF_SNAPSHOT_SCOPE": SNAPSHOT["scope"],
+                "UNSHIP_RECORDING": "file",
+                "UNSHIP_RECORDING_DIR": str(out.resolve()),
+                "UNSHIP_REDACTION_KEY": RECORDING_KEY,
+                "UNSHIP_SNAPSHOT_REF": SNAPSHOT["ref"],
+                "UNSHIP_SNAPSHOT_SCOPE": SNAPSHOT["scope"],
             },
         )
         sent = TrafficGenerator(http_sender(version.base_url), mode=mode, seed=seed).run(requests)

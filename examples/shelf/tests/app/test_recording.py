@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from unship.collect.recorder import Redactor
 
 from app.auth import hash_token
 from app.main import create_app
-from app.middleware.redact import Redactor
 from app.routes import search as search_routes
 
 KEY = "test-redaction-key"
@@ -22,10 +22,10 @@ def recording_env(db_path, tmp_path, monkeypatch) -> Callable[[str], Path]:
 
     def enable(sink: str = "file") -> Path:
         directory = tmp_path / "recordings"
-        monkeypatch.setenv("SHELF_RECORDING", sink)
-        monkeypatch.setenv("SHELF_RECORDING_DIR", str(directory))
-        monkeypatch.setenv("SHELF_REDACTION_KEY", KEY)
-        monkeypatch.setenv("SHELF_SNAPSHOT_REF", "seed:7")
+        monkeypatch.setenv("UNSHIP_RECORDING", sink)
+        monkeypatch.setenv("UNSHIP_RECORDING_DIR", str(directory))
+        monkeypatch.setenv("UNSHIP_REDACTION_KEY", KEY)
+        monkeypatch.setenv("UNSHIP_SNAPSHOT_REF", "seed:7")
         return directory
 
     return enable
@@ -176,14 +176,14 @@ def test_call_counts_cover_live_code_only(recording_env) -> None:
         "app.services.digest:render_digest_html",
     ):
         assert never not in totals
-    assert not any(name.startswith("app.middleware") for name in totals)
+    assert all(name.startswith("app.") for name in totals)  # only the app is counted
 
 
 def test_heartbeat_marks_recorder_alive_without_traffic(recording_env, monkeypatch) -> None:
     import time
 
     directory = recording_env("file")
-    monkeypatch.setenv("SHELF_RECORDING_FLUSH_SECONDS", "0.05")
+    monkeypatch.setenv("UNSHIP_RECORDING_FLUSH_SECONDS", "0.05")
     with TestClient(create_app()):
         time.sleep(0.3)
     lines = read_lines(directory)
@@ -197,14 +197,14 @@ def test_heartbeat_marks_recorder_alive_without_traffic(recording_env, monkeypat
 def test_recording_off_writes_nothing_and_needs_a_key_when_on(
     db_path, tmp_path, monkeypatch, capsys
 ) -> None:
-    monkeypatch.delenv("SHELF_RECORDING", raising=False)
-    monkeypatch.setenv("SHELF_RECORDING_DIR", str(tmp_path / "rec"))
+    monkeypatch.delenv("UNSHIP_RECORDING", raising=False)
+    monkeypatch.setenv("UNSHIP_RECORDING_DIR", str(tmp_path / "rec"))
     with TestClient(create_app()) as client:
         client.get("/healthz")
     assert not (tmp_path / "rec").exists()
     assert "unship." not in capsys.readouterr().out
 
-    monkeypatch.setenv("SHELF_RECORDING", "file")
-    monkeypatch.delenv("SHELF_REDACTION_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="SHELF_REDACTION_KEY"):
+    monkeypatch.setenv("UNSHIP_RECORDING", "file")
+    monkeypatch.delenv("UNSHIP_REDACTION_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="UNSHIP_REDACTION_KEY"):
         create_app()

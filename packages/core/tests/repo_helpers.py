@@ -38,6 +38,10 @@ def copy_working_tree(target: Path) -> Path:
         if (SHELF / name).is_file():
             (target / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(SHELF / name, target / name)
+    core = SHELF.parents[1] / "packages" / "core"
+    for name in ("pyproject.toml", "uv.lock"):  # the copy lives outside the repo
+        path = target / name
+        path.write_text(path.read_text().replace("../../packages/core", str(core)))
     git(target, "init", "-q", "-b", "main")
     git(target, "add", "-A")
     git(target, "commit", "-q", "-m", "base")

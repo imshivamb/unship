@@ -82,10 +82,10 @@ def tombstoned_repo(tmp_path: Path, mode: str, item: str = ITEM) -> tuple[Path, 
 def recording_env(tmp_path: Path) -> dict[str, str]:
     return {
         "SHELF_DB": str(tmp_path / "shelf.db"),
-        "SHELF_RECORDING": "file",
-        "SHELF_RECORDING_DIR": str(tmp_path / "rec"),
-        "SHELF_REDACTION_KEY": "k",
-        "SHELF_SNAPSHOT_REF": "seed:7",
+        "UNSHIP_RECORDING": "file",
+        "UNSHIP_RECORDING_DIR": str(tmp_path / "rec"),
+        "UNSHIP_REDACTION_KEY": "k",
+        "UNSHIP_SNAPSHOT_REF": "seed:7",
     }
 
 
@@ -113,8 +113,8 @@ def test_tombstone_is_a_normal_code_change(tmp_path) -> None:
         '@router.get("/stats/year-in-review")\n@tombstoned("ts-get-stats-year-in-review")\n'
         "def year_in_review(" in source
     )
-    assert "from app.tombstones import tombstoned\n" in source
-    registry = json.loads((repo / "app/tombstones.json").read_text())
+    assert "from unship.runtime import tombstoned\n" in source
+    registry = json.loads((repo / ".unship/tombstones.json").read_text())
     assert registry["ts-get-stats-year-in-review"]["mode"] == "observe"
     assert registry["ts-get-stats-year-in-review"]["symbols"] == ["app.routes.stats:year_in_review"]
     lint = subprocess.run(
@@ -233,7 +233,7 @@ def test_resurrect_restores_the_code_and_marks_it_keep(tmp_path) -> None:
         "# unship: keep (resurrected 2026-10-07: 3 hits after tombstoning on "
         '2026-10-06)\n@router.get("/stats/year-in-review")\ndef year_in_review('
     ) in source
-    assert json.loads((repo / "app/tombstones.json").read_text()) == {}
+    assert json.loads((repo / ".unship/tombstones.json").read_text()) == {}
     assert analyze(repo, SHELF_PROJECT).functions["app.routes.stats:year_in_review"].keep_marker
     lint = subprocess.run(
         [sys.executable, "-m", "ruff", "check", "app"], cwd=repo, capture_output=True, text=True
@@ -361,7 +361,7 @@ def test_year_in_review_tombstoned_hit_in_rare_mode_then_resurrected(tmp_path) -
     # 1. Normal traffic: year-in-review is a candidate.
     first = tmp_path / "rec1"
     with pytest.MonkeyPatch.context() as mp:
-        for key, value in {**recording_env(tmp_path), "SHELF_RECORDING_DIR": str(first)}.items():
+        for key, value in {**recording_env(tmp_path), "UNSHIP_RECORDING_DIR": str(first)}.items():
             mp.setenv(key, value)
         mp.delenv("SHELF_SEED_KEY", raising=False)
         with connect(tmp_path / "shelf.db") as conn:
@@ -385,7 +385,7 @@ def test_year_in_review_tombstoned_hit_in_rare_mode_then_resurrected(tmp_path) -
         repo,
         {
             **recording_env(tmp_path),
-            "SHELF_RECORDING_DIR": str(second),
+            "UNSHIP_RECORDING_DIR": str(second),
             "SHELF_DB": str(tmp_path / "served.db"),
         },
     )

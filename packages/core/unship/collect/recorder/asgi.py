@@ -5,32 +5,57 @@ the bearer token becomes a ``principal`` hash, capability tokens in the URL are 
 body fields are redacted, and the response is reduced to status, length and a body hash.
 Tokens the response issues (a sign-up token, a share token) are recorded as hashes under
 ``response.issued``, so replay can follow later requests that use them.
+
+The route template comes from ``scope["route"].path_format`` (Starlette and FastAPI).
+Hashes are SHA-256 hex digests; an app that stores tokens differently passes its own
+``token_hash``.
 """
 
 import hashlib
 import itertools
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.auth import hash_token
-from app.middleware.recording import CURRENT_REQUEST, Recording
-from app.middleware.sink import now_iso
+from unship.collect.recorder.session import CURRENT_REQUEST, Recording
+from unship.collect.recorder.sink import now_iso
 
-SAFE_HEADERS = {"content-type", "accept"}
-HASHED_PATH_PARAMS = {"token"}
+SAFE_HEADERS = frozenset({"content-type", "accept"})
+HASHED_PATH_PARAMS = frozenset({"token"})
 ISSUED_FIELDS = ("token",)
 MAX_BODY_BYTES = 1_000_000
 
 
-class RequestRecorder:
-    """Records each HTTP request and its response summary through a :class:`Recording`."""
+def sha256_hex(value: str) -> str:
+    """The default token hash."""
+    return hashlib.sha256(value.encode()).hexdigest()
 
-    def __init__(self, app: ASGIApp, recording: Recording) -> None:
+
+class RequestRecorder:
+    """Records each HTTP request and its response summary through a :class:`Recording`.
+
+    ``safe_headers`` are kept verbatim; ``hashed_path_params`` and ``issued_fields`` name
+    capability tokens in URLs and responses, which are kept only as ``token_hash`` values.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        recording: Recording,
+        safe_headers: frozenset[str] = SAFE_HEADERS,
+        hashed_path_params: frozenset[str] = HASHED_PATH_PARAMS,
+        issued_fields: tuple[str, ...] = ISSUED_FIELDS,
+        token_hash: Callable[[str], str] = sha256_hex,
+    ) -> None:
         self.app = app
         self.recording = recording
+        self.safe_headers = safe_headers
+        self.hashed_path_params = hashed_path_params
+        self.issued_fields = issued_fields
+        self.token_hash = token_hash
         self._seq = itertools.count(1)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -85,7 +110,7 @@ class RequestRecorder:
         finally:
             CURRENT_REQUEST.reset(token)
             response["sha256"] = hasher.hexdigest()
-            if json_body and (issued := issued_tokens(bytes(json_body))):
+            if json_body and (issued := self._issued(bytes(json_body))):
                 response["issued"] = issued
             line = self._line(scope, seq, started, bytes(body), truncated, response)
             self.recording.request_done({"arrived_at": arrived_at, **line})
@@ -103,7 +128,7 @@ class RequestRecorder:
         route = scope.get("route")
         template = getattr(route, "path_format", None)
         params = {
-            name: f"sha256:{hash_token(value)}" if name in HASHED_PATH_PARAMS else value
+            name: f"sha256:{self.token_hash(value)}" if name in self.hashed_path_params else value
             for name, value in (scope.get("path_params") or {}).items()
         }
         path = template.format(**params) if template and params else scope["path"]
@@ -115,8 +140,8 @@ class RequestRecorder:
             "route": template,
             "path_params": params,
             "query": self.recording.redactor.query(scope["query_string"].decode()),
-            "headers": {k: v for k, v in headers.items() if k in SAFE_HEADERS},
-            "principal": principal(headers.get("authorization")),
+            "headers": {k: v for k, v in headers.items() if k in self.safe_headers},
+            "principal": self._principal(headers.get("authorization")),
             **self._body(body, truncated, headers.get("content-type", "")),
             "response": response,
         }
@@ -133,25 +158,23 @@ class RequestRecorder:
                 pass
         return {"body": {"sha256": hashlib.sha256(body).hexdigest()}, "body_kind": "opaque"}
 
+    def _issued(self, body: bytes) -> dict[str, str]:
+        """Hashes of tokens a JSON response hands out, keyed by field name."""
+        try:
+            data = json.loads(body)
+        except ValueError:
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            name: f"sha256:{self.token_hash(data[name])}"
+            for name in self.issued_fields
+            if isinstance(data.get(name), str)
+        }
 
-def issued_tokens(body: bytes) -> dict[str, str]:
-    """Hashes of tokens a JSON response hands out, keyed by field name."""
-    try:
-        data = json.loads(body)
-    except ValueError:
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    return {
-        name: f"sha256:{hash_token(data[name])}"
-        for name in ISSUED_FIELDS
-        if isinstance(data.get(name), str)
-    }
-
-
-def principal(authorization: str | None) -> str | None:
-    """The hash of a bearer token, which identifies the caller without revealing the token."""
-    scheme, _, token = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        return None
-    return hash_token(token)
+    def _principal(self, authorization: str | None) -> str | None:
+        """The hash of a bearer token: identifies the caller without revealing the token."""
+        scheme, _, token = (authorization or "").partition(" ")
+        if scheme.lower() != "bearer" or not token:
+            return None
+        return self.token_hash(token)

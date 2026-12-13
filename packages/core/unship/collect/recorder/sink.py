@@ -1,7 +1,16 @@
 """Where recording lines go: one JSONL file per instance, or JSON lines on stdout.
 
-Both sinks write the same line format, so local files and Cloud Logging entries can be
-read by the same code.
+Both sinks write the same line format (``schema/usage-events.v1.json``), so local files
+and log-platform entries can be read by the same code.
+
+Environment:
+
+- ``UNSHIP_RECORDING``: ``file`` or ``stdout``; recording is off when unset.
+- ``UNSHIP_REDACTION_KEY``: key for pseudonyms; required when recording is on.
+- ``UNSHIP_RECORDING_DIR``: directory for ``file`` (default ``recordings``).
+- ``UNSHIP_RECORDING_FLUSH_SECONDS``: call-count interval (default 30).
+- ``UNSHIP_SNAPSHOT_REF`` / ``UNSHIP_SNAPSHOT_SCOPE``: the database state the run started
+  from (``instance`` or ``shared``), for replay.
 """
 
 import json
@@ -39,7 +48,7 @@ class FileSink:
 
 
 class StdoutSink:
-    """Prints lines to stdout, where Cloud Run forwards them to Cloud Logging."""
+    """Prints lines to stdout, for platforms that collect container logs."""
 
     def __init__(self, stream: TextIO | None = None) -> None:
         self._stream = stream
@@ -65,28 +74,28 @@ class RecordingConfig:
 
     @classmethod
     def from_env(cls) -> "RecordingConfig | None":
-        """``None`` when ``SHELF_RECORDING`` is unset; otherwise a validated config."""
-        sink = os.environ.get("SHELF_RECORDING", "").strip().lower()
+        """``None`` when ``UNSHIP_RECORDING`` is unset; otherwise a validated config."""
+        sink = os.environ.get("UNSHIP_RECORDING", "").strip().lower()
         if not sink:
             return None
         if sink not in ("file", "stdout"):
-            raise RuntimeError(f"SHELF_RECORDING must be 'file' or 'stdout', not {sink!r}")
-        key = os.environ.get("SHELF_REDACTION_KEY", "")
+            raise RuntimeError(f"UNSHIP_RECORDING must be 'file' or 'stdout', not {sink!r}")
+        key = os.environ.get("UNSHIP_REDACTION_KEY", "")
         if not key:
-            raise RuntimeError("SHELF_REDACTION_KEY is required when recording is on")
+            raise RuntimeError("UNSHIP_REDACTION_KEY is required when recording is on")
         snapshot = None
-        if ref := os.environ.get("SHELF_SNAPSHOT_REF", "").strip():
-            scope = os.environ.get("SHELF_SNAPSHOT_SCOPE", "instance").strip()
+        if ref := os.environ.get("UNSHIP_SNAPSHOT_REF", "").strip():
+            scope = os.environ.get("UNSHIP_SNAPSHOT_SCOPE", "instance").strip()
             if scope not in ("instance", "shared"):
                 raise RuntimeError(
-                    f"SHELF_SNAPSHOT_SCOPE must be instance or shared, not {scope!r}"
+                    f"UNSHIP_SNAPSHOT_SCOPE must be instance or shared, not {scope!r}"
                 )
             snapshot = {"ref": ref, "scope": scope}
         return cls(
             sink=sink,
-            directory=Path(os.environ.get("SHELF_RECORDING_DIR", "recordings")),
+            directory=Path(os.environ.get("UNSHIP_RECORDING_DIR", "recordings")),
             redaction_key=key.encode(),
-            flush_seconds=float(os.environ.get("SHELF_RECORDING_FLUSH_SECONDS", "30")),
+            flush_seconds=float(os.environ.get("UNSHIP_RECORDING_FLUSH_SECONDS", "30")),
             snapshot=snapshot,
         )
 

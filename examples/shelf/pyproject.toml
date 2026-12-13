@@ -8,11 +8,15 @@ dependencies = [
     "fastapi>=0.142.2",
     "markdown>=3.11",
     "openpyxl>=3.1.5",
+    "unship",
     "uvicorn>=0.54.0",
 ]
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+unship = { path = "../../packages/core", editable = true }
 
 [tool.ruff]
 line-length = 100

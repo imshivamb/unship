@@ -39,9 +39,9 @@ def recording(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.delenv("SHELF_SEED_KEY", raising=False)
         mp.setenv("SHELF_DB", str(tmp / "shelf.db"))
-        mp.setenv("SHELF_RECORDING", "file")
-        mp.setenv("SHELF_RECORDING_DIR", str(tmp / "rec"))
-        mp.setenv("SHELF_REDACTION_KEY", "k")
+        mp.setenv("UNSHIP_RECORDING", "file")
+        mp.setenv("UNSHIP_RECORDING_DIR", str(tmp / "rec"))
+        mp.setenv("UNSHIP_REDACTION_KEY", "k")
         with connect(tmp / "shelf.db") as conn:
             seed(conn)
         client = TestClient(create_app())
@@ -113,9 +113,9 @@ def test_every_protected_case_is_skipped_for_the_right_reason(result) -> None:
             assert entry, (kind, name)
             assert entry["reason"] == case["expected"], (kind, name)
             assert entry["detail"], (kind, name)
-    recorder = skipped[("function", "app.middleware.recorder:*")]
-    assert recorder["reason"] == "protected-policy"
-    assert not any(s.startswith("app.middleware.recorder:R") for _, s in skipped)
+    harness = skipped[("function", "app.replay_app:*")]  # one entry for a whole module
+    assert harness["reason"] == "protected-policy"
+    assert not any(s.startswith("app.replay_app:") and not s.endswith(":*") for _, s in skipped)
     billing = skipped[("endpoint", "POST /webhooks/payments")]
     assert billing["detail"] == "app/routes/billing.py: payments and the payment provider webhook"
 

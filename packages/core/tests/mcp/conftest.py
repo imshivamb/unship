@@ -29,10 +29,10 @@ def built(tmp_path_factory) -> tuple[Path, Path, datetime]:
     with pytest.MonkeyPatch.context() as mp:
         mp.delenv("SHELF_SEED_KEY", raising=False)
         mp.setenv("SHELF_DB", str(tmp / "shelf.db"))
-        mp.setenv("SHELF_RECORDING", "file")
-        mp.setenv("SHELF_RECORDING_DIR", str(recordings))
-        mp.setenv("SHELF_REDACTION_KEY", "k")
-        mp.setenv("SHELF_SNAPSHOT_REF", "seed:7")
+        mp.setenv("UNSHIP_RECORDING", "file")
+        mp.setenv("UNSHIP_RECORDING_DIR", str(recordings))
+        mp.setenv("UNSHIP_REDACTION_KEY", "k")
+        mp.setenv("UNSHIP_SNAPSHOT_REF", "seed:7")
         with connect(tmp / "shelf.db") as conn:
             seed(conn)
         client = TestClient(create_app())

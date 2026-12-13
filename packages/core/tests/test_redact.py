@@ -3,7 +3,7 @@
 import hashlib
 import hmac
 
-from app.middleware.redact import REDACTED, Redactor
+from unship.collect.recorder import REDACTED, Redactor
 
 
 def test_secrets_redacted_and_emails_pseudonymized_at_any_depth() -> None:

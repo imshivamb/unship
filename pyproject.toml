@@ -1,0 +1,50 @@
+# Development workspace: the Unship Core package and the Shelf demo app it is tested on.
+# Shelf keeps its own pyproject.toml and uv.lock, like any repo Unship analyzes, so it is
+# not a workspace member; its runtime dependencies are listed here so tests can run it
+# in-process.
+
+[project]
+name = "unship-dev"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "unship",
+    "fastapi>=0.142.2",
+    "markdown>=3.11",
+    "openpyxl>=3.1.5",
+    "uvicorn>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.13.1",
+    "pytest>=9.1.1",
+    "ruff>=0.16.10",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/core"]
+exclude = ["examples/shelf"]
+
+[tool.uv.sources]
+unship = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["unship", "app", "traffic", "tests", "repo_helpers"]
+
+[tool.pytest.ini_options]
+testpaths = ["packages/core/tests", "examples/shelf/tests"]
+pythonpath = ["examples/shelf", "packages/core/tests"]
+markers = [
+    "ground_truth: asserts the seeded demo state in examples/shelf/demo/seeded_cruft.md",
+]

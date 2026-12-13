@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Environments and secrets
+.venv/
+.env
+.env.*
+
+# Tool caches
+.ruff_cache/
+.pytest_cache/
+.uv-cache/
+.coverage
+htmlcov/
+
+# Request and call logs; only Shelf's small committed sample is tracked
+recordings/*
+!examples/shelf/recordings/
+examples/shelf/recordings/*
+!examples/shelf/recordings/sample/
+
+# Runtime output: SQLite database copies, replay worktrees, reports
+var/
+*.db
+*.sqlite
+*.sqlite3
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Local working notes, not part of the code
+CLAUDE.md
+PROGRESS.md
+DECISIONS.md
+docs/

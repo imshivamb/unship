@@ -1,0 +1,8 @@
+.git
+.uv-cache
+.venv
+CLAUDE.md
+PROGRESS.md
+docs
+recordings
+var

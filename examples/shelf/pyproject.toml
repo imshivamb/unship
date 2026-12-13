@@ -1,0 +1,22 @@
+[project]
+name = "shelf"
+version = "0.1.0"
+description = "Shelf: a team reading-list and bookmarks API."
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.142.2",
+    "markdown>=3.11",
+    "openpyxl>=3.1.5",
+    "uvicorn>=0.54.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

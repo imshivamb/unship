@@ -1,0 +1,110 @@
+modules:
+  webtrigger:
+    - key: scan-intake
+      function: intake
+      response:
+        type: dynamic
+  action:
+    - key: ping-evidence
+      name: Latest evidence
+      function: tool-ping
+      actionVerb: GET
+      description: >
+        Return a summary of the latest Unship evidence document received from
+        CI: repository, commit, scan time and how many items are candidates,
+        escalated, protected or alive.
+      inputs:
+        repository:
+          title: Repository
+          type: string
+          required: false
+          description: The GitHub repository as owner/name. Leave empty for the latest
+            scan of any repository.
+    - key: explore-origin
+      name: Explore origin
+      function: tool-origin
+      actionVerb: GET
+      description: >
+        Find the GitHub pull requests linked to a Jira issue, through the
+        Teamwork Graph and Jira development information. Use it to explain why a
+        piece of code exists.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: The Jira issue key, for example SHELF-1.
+    - key: draft-obituary
+      name: Draft retirement page
+      function: tool-obituary
+      actionVerb: CREATE
+      description: >
+        Create a draft retirement page in the Unship Confluence space for one
+        retired item.
+      inputs:
+        symbol:
+          title: Symbol
+          type: string
+          required: true
+          description: The retired code item, for example app.routes.legacy:export_csv.
+  rovo:mcp:
+    - key: unship-mcp
+      name: Unship
+      tools:
+        - ping-evidence
+        - explore-origin
+        - draft-obituary
+  rovo:agent:
+    - key: unship-agent
+      name: Unship
+      description: Answers questions about code that Unship found unused, and why it exists.
+      prompt: >
+        You are Unship. You help software teams retire code that production no
+        longer uses. Use the Latest evidence action to report what the newest
+        scan found. Use Explore origin to explain why code exists, from the Jira
+        issues and pull requests behind it. Never claim code is safe to delete
+        without evidence from these actions.
+      conversationStarters:
+        - What did the latest Unship scan find?
+        - Which pull requests are linked to SHELF-1?
+      actions:
+        - ping-evidence
+        - explore-origin
+        - draft-obituary
+  function:
+    - key: intake
+      handler: intake.handler
+    - key: tool-ping
+      handler: tools.ping
+    - key: tool-origin
+      handler: tools.origin
+    - key: tool-obituary
+      handler: tools.obituary
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - read:space:confluence
+    - write:page:confluence
+    - read:graph:issue:jira
+    - read:graph:pull-request:external
+    - read:graph:commit:external
+    - read:graph:branch:external
+    - read:graph:repository:external
+  external:
+    fetch:
+      backend:
+        - address: https://api.github.com
+app:
+  rovo:
+    tag: unship
+    description: Evidence about unused code, its origin in Jira and GitHub, and retirement pages.
+    keywords:
+      - dead-code
+      - code-retirement
+      - evidence
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/8327703c-f7d8-4a39-9b12-29bfb3ceb451

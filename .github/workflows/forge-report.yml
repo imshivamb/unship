@@ -1,0 +1,35 @@
+# Scan the Shelf example and send its evidence document to the Unship Forge app.
+# Needs two repository secrets: UNSHIP_FORGE_URL (the app's web trigger) and
+# UNSHIP_FORGE_SECRET (the secret shared with the app).
+name: forge-report
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - name: Lower the traffic threshold for the short sample recording
+        run: sed 's/min_requests: 500/min_requests: 100/' examples/shelf/.unship/policy.yml > "$RUNNER_TEMP/policy.yml"
+      - name: Scan Shelf and report to Forge
+        env:
+          UNSHIP_FORGE_URL: ${{ secrets.UNSHIP_FORGE_URL }}
+          UNSHIP_FORGE_SECRET: ${{ secrets.UNSHIP_FORGE_SECRET }}
+        run: >
+          uv run unship scan
+          --repo examples/shelf
+          --policy "$RUNNER_TEMP/policy.yml"
+          --recordings examples/shelf/recordings/sample
+          --window recorded
+          --repo-name imshivamb/shelf
+          --out "$RUNNER_TEMP/unship"
+          --report terminal
+          --report forge

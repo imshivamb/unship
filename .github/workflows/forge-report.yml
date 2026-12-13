@@ -18,7 +18,8 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
       - name: Lower the traffic threshold for the short sample recording
-        run: sed 's/min_requests: 500/min_requests: 100/' examples/shelf/.unship/policy.yml > "$RUNNER_TEMP/policy.yml"
+        run: |
+          sed 's/min_requests: 500/min_requests: 100/' examples/shelf/.unship/policy.yml > "$RUNNER_TEMP/policy.yml"
       - name: Scan Shelf and report to Forge
         env:
           UNSHIP_FORGE_URL: ${{ secrets.UNSHIP_FORGE_URL }}

@@ -16,6 +16,23 @@ safe is manual work. Unship turns that proof into evidence:
 
 > Status: early development.
 
+## How it fits together
+
+- **Evidence document** (`evidence.v1`): one versioned JSON format for everything Unship
+  knows about a repository: every candidate, escalation, protected item and live item,
+  with the evidence and the reason. The CLI, the MCP tools and every reporter read it.
+  Schemas: `packages/core/unship/schema/`.
+- **Plugins**: usage sources (`Collector`), languages (`Analyzer`), code hosts
+  (`CodeHost`), destinations (`Reporter`) and optional language models (`Model`) are
+  Python entry points, so a new language or platform is a new package, not a fork.
+- **Policy** (`.unship/policy.yml`): what is analyzed, what is protected, the windows and
+  the autonomy mode. Without a `mode`, Unship only reports.
+- **Audit trail** (`.unship/audit.jsonl`): every change Unship makes, hash-chained and
+  committed with the change. `unship audit verify` checks it.
+- **Recorder and runtime**: `unship.collect.recorder` records requests and function calls
+  from any ASGI app, with secrets removed; `unship.runtime.tombstoned` disables code and
+  reports every call.
+
 ## Repository layout
 
 | Path | What it is |

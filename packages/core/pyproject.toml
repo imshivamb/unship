@@ -1,6 +1,6 @@
 [project]
 name = "unship"
-version = "0.0.1"
+version = "0.1.0"
 description = "Proves which code is dead, retires it safely, and shows that nothing broke."
 readme = "README.md"
 keywords = ["dead code", "code deletion", "static analysis", "replay testing", "mcp"]

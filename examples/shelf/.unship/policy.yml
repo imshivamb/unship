@@ -1,0 +1,47 @@
+# Unship policy: what the usage mapper may propose and how a retirement may merge.
+# Windows accept s, m, h or d (e.g. 30d, 2h, 15m). The demo overrides them with compressed
+# values on the command line, and every report states the windows it used.
+
+mode: hands-off  # report-only | supervised | hands-off
+
+windows:
+  observation: 30d  # zero requests and zero calls over this whole window
+  recency: 30d      # code added more recently than this is never proposed
+  grace: 7d         # tombstone period with zero hits before hard deletion
+
+evidence:
+  min_requests: 500  # below this many requests in the window, propose nothing
+
+protected_paths:
+  - glob: app/auth.py
+    reason: authentication
+  - glob: app/routes/billing.py
+    reason: payments and the payment provider webhook
+  - glob: "**/migrations/**"
+    reason: database migrations
+  - glob: app/middleware/**
+    reason: the recorder itself; it is not call-counted, so it would look unused
+  - glob: app/replay_app.py
+    reason: replay harness entry point; it never serves production traffic
+  - glob: app/tombstones.py
+    reason: tombstone mechanism; its wrappers run only when tombstoned code is called
+
+public_routes:
+  - route: GET /shared/{token}
+    reason: share links given to people outside the team
+
+tombstones:
+  # observe: tombstoned code keeps serving and every call is logged as a hit.
+  # block: every call is logged and answered with 410 Gone.
+  # Changing this affects only new tombstones; existing entries in app/tombstones.json
+  # keep the mode they were created with.
+  mode: observe
+
+limits:
+  max_items_per_retirement: 1  # one retirement per PR, so any revert is one step
+
+merge_criteria:  # enforced by the merge gate
+  replay_max_diffs: 0
+  replay_min_live_route_coverage: 1.0
+  scans_max_new_high: 0
+  tests_must_pass: true

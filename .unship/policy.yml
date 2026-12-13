@@ -1,0 +1,43 @@
+# Example Unship policy. Copy it to .unship/policy.yml in your repository and edit it.
+# Every key except `mode` is required. Windows accept s, m, h or d (e.g. 30d, 2h, 15m).
+
+# report-only: open reports and issues, change nothing (the default when `mode` is absent).
+# supervised:  propose changes; a human approves before merge and before hard delete.
+# hands-off:   merge and hard-delete on their own when every check passes.
+mode: report-only
+
+windows:
+  observation: 30d  # zero requests and zero calls over this whole window
+  recency: 30d      # code added more recently than this is never proposed
+  grace: 7d         # tombstone period with zero hits before hard deletion
+
+evidence:
+  min_requests: 500  # below this many requests in the window, propose nothing
+
+# Code under these paths is never proposed, however dead it looks. Give every entry a reason.
+protected_paths:
+  - glob: "**/auth/**"
+    reason: authentication
+  - glob: "**/payments/**"
+    reason: payments and payment provider webhooks
+  - glob: "**/migrations/**"
+    reason: database migrations
+
+# Routes that other services or people outside the team call.
+public_routes:
+  - route: GET /shared/{token}
+    reason: share links given to people outside the team
+
+tombstones:
+  # observe: tombstoned code keeps serving and every call is logged as a hit.
+  # block: every call is logged and answered with 410 Gone.
+  mode: observe
+
+limits:
+  max_items_per_retirement: 1  # one retirement per pull request, so any revert is one step
+
+merge_criteria:
+  replay_max_diffs: 0                  # behaviour differences allowed in the replay proof
+  replay_min_live_route_coverage: 1.0  # share of live routes the replay must exercise
+  scans_max_new_high: 0                # new high-severity scanner findings allowed
+  tests_must_pass: true

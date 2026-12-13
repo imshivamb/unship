@@ -1,15 +1,27 @@
 [project]
 name = "unship"
-version = "0.1.0"
+version = "0.0.1"
 description = "Proves which code is dead, retires it safely, and shows that nothing broke."
+readme = "README.md"
+keywords = ["dead code", "code deletion", "static analysis", "replay testing", "mcp"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Quality Assurance",
+]
 authors = [{ name = "Shivam Bhardwaj" }]
 license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "mcp>=2.3,<3",
     "pyyaml>=6.0.3",
     "uvicorn>=0.54.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/imshivamb/unship"
 
 [project.scripts]
 unship = "unship.cli:main"

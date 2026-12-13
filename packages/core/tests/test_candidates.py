@@ -2,9 +2,12 @@
 checked against the ground truth in demo/seeded_cruft.md."""
 
 import dataclasses
+import hmac
 import json
 import subprocess
+import threading
 from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import jsonschema
 import pytest
@@ -21,6 +24,7 @@ from unship.analyze.evidence import load_events
 from unship.analyze.static_graph import analyze
 from unship.evidence import SCHEMA_FILE, find, items_with
 from unship.policy import load_policy
+from unship.report.forge import sign
 
 # Asserts the seeded demo state in demo/seeded_cruft.md (see pyproject markers).
 pytestmark = pytest.mark.ground_truth
@@ -202,3 +206,46 @@ def test_cli_outputs_are_deterministic(recording, tmp_path, capsys) -> None:
     assert find(data, "app.services.pocket:parse_pocket_export")["verdict"] == "candidate"
     assert find(data, "POST /webhooks/payments")["reason"] == "protected-policy"
     assert "candidates" in capsys.readouterr().out
+
+
+def test_scan_reports_signed_evidence_to_forge(recording, tmp_path, monkeypatch, capsys) -> None:
+    """The forge Reporter sends exactly evidence.json, signed with the shared secret; a
+    refusal makes the scan fail without losing the local outputs."""
+    received = []
+
+    class WebTrigger(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            stamp = self.headers["X-Unship-Timestamp"]
+            good = hmac.compare_digest(
+                self.headers["X-Unship-Signature"], sign("s3cret", stamp, body)
+            )
+            received.append(json.loads(body))
+            self.send_response(204 if good else 401)
+            self.end_headers()
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), WebTrigger)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    rec_dir, _, start, stop = recording
+    args = [
+        "--recordings", str(rec_dir),
+        "--repo", str(SHELF),
+        "--now", stop.isoformat(),
+        "--observation", f"{int((stop - start).total_seconds())}s",
+        "--recency", "0m",
+        "--report", "forge",
+    ]  # fmt: skip
+    monkeypatch.setenv("UNSHIP_FORGE_URL", f"http://127.0.0.1:{server.server_port}/")
+    try:
+        monkeypatch.setenv("UNSHIP_FORGE_SECRET", "s3cret")
+        assert main([*args, "--out", str(tmp_path / "ok")]) == 0
+        assert received[0] == json.loads((tmp_path / "ok" / "evidence.json").read_text())
+        monkeypatch.setenv("UNSHIP_FORGE_SECRET", "wrong")
+        assert main([*args, "--out", str(tmp_path / "bad")]) == 1
+        assert "Forge refused the document: HTTP 401" in capsys.readouterr().err
+        assert (tmp_path / "bad" / "evidence.json").exists()
+    finally:
+        server.shutdown()

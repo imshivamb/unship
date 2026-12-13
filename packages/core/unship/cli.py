@@ -15,6 +15,7 @@ COMMANDS = {
     "resurrect": ("unship.watch.resurrect", "restore tombstoned code that was called"),
     "tools": ("unship.mcp.cli", "run one Unship tool and print its JSON result"),
     "mcp": ("unship.mcp.__main__", "serve the Unship tools over MCP"),
+    "audit": ("unship.audit", "check that the audit trail is intact"),
 }
 
 

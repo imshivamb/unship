@@ -32,6 +32,11 @@ recorder = "unship.collect.recorder_files:RecorderFilesCollector"
 [project.entry-points."unship.analyzers"]
 python = "unship.analyze.static_graph:PythonAnalyzer"
 
+[project.entry-points."unship.reporters"]
+terminal = "unship.report.terminal:TerminalReporter"
+json = "unship.report.json_stdout:JsonReporter"
+forge = "unship.report.forge:ForgeReporter"
+
 [build-system]
 requires = ["uv_build>=0.12,<0.13"]
 build-backend = "uv_build"

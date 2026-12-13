@@ -18,9 +18,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from unship import audit
 from unship.analyze.candidates import evaluate_tombstones, format_duration, head_commit
 from unship.analyze.evidence import load_events
 from unship.analyze.static_graph import analyze
+from unship.audit import AUDIT_FILE, evidence_hash
 from unship.evidence import find, items_with
 from unship.policy import Policy, PolicyError, load_policy
 from unship.prove.report import headline
@@ -35,6 +37,7 @@ from unship.retire.tombstone import (
 from unship.watch.resurrect import ResurrectError, explanation, hit_evidence, resurrect
 
 Result = dict[str, Any]
+AGENT = {"type": "agent", "name": "unship-tools"}  # every tool call comes from an agent
 
 
 @dataclass(frozen=True)
@@ -217,6 +220,7 @@ def apply_tombstone_tool(ws: Workspace, item: str, now: str | None = None) -> Re
         )
     except TombstoneError as error:
         return _refuse(f"Refused: {error}", {"item": item})
+    _audit(ws, "tombstone", item, {"id": summary["id"], "mode": summary["mode"]}, moment)
     files = _changed_files(ws, policy, summary["symbols"])
     return _ok(
         f"Tombstoned {item} as {summary['id']} ({summary['mode']} mode) in the working tree: "
@@ -248,6 +252,7 @@ def apply_resurrection_tool(ws: Workspace, tombstone_id: str, now: str | None = 
         summary = resurrect(ws.repo, tombstone_id, evidence, moment, policy.project)
     except ResurrectError as error:
         return _refuse(f"Refused: {error}", {"id": tombstone_id, "evidence": evidence})
+    _audit(ws, "resurrect", summary["item"], {"id": tombstone_id, "hits": evidence["hits"]}, moment)
     files = _changed_files(ws, policy, summary["symbols"])
     return _ok(
         f"Resurrected {summary['item']} after {evidence['hits']} hits; marked keep in the "
@@ -263,6 +268,8 @@ def _write_guard(ws: Workspace) -> Result | tuple[Policy, dict[str, Any]]:
         return _refuse(f"Refused: the policy file is not valid: {error}")
     if policy.mode == "report-only":
         return _refuse("Refused: the policy mode is report-only, so Unship changes nothing.")
+    if broken := _broken_trail(ws):
+        return broken
     report = _load_json(ws.evidence)
     if report is None:
         return _refuse(f"Refused: no evidence document at {_rel(ws, ws.evidence)}.")
@@ -312,7 +319,21 @@ def _refuse_item(report: dict[str, Any], item: str) -> Result | None:
 def _changed_files(ws: Workspace, policy: Policy, symbols: list[str]) -> list[str]:
     model = analyze(ws.repo, policy.project)
     files = {model.functions[s].file for s in symbols if s in model.functions}
-    return sorted(files | {policy.project.tombstone_registry})
+    return sorted(files | {policy.project.tombstone_registry, AUDIT_FILE})
+
+
+def _broken_trail(ws: Workspace) -> Result | None:
+    try:
+        audit.verify(audit.read(ws.repo / AUDIT_FILE))
+    except audit.AuditError as error:
+        return _refuse(f"Refused: the audit trail is broken ({error}); a human must repair it.")
+    return None
+
+
+def _audit(
+    ws: Workspace, event: str, item: str, data: dict[str, Any], now: datetime | None = None
+) -> None:
+    audit.append(ws.repo, event, item, AGENT, evidence_hash(ws.evidence), data, now)
 
 
 def _rel(ws: Workspace, path: Path) -> str:
@@ -333,6 +354,8 @@ def record_decision(ws: Workspace, item: str, verdict: str, reason: str) -> Resu
         return _refuse(f"Refused: verdict must be one of {', '.join(VERDICTS)}.")
     if not reason.strip():
         return _refuse("Refused: a decision needs a reason that cites the evidence.")
+    if broken := _broken_trail(ws):
+        return broken
     report = _load_json(ws.evidence)
     if report is None:
         return _refuse(f"Refused: no evidence document at {_rel(ws, ws.evidence)}.")
@@ -353,6 +376,7 @@ def record_decision(ws: Workspace, item: str, verdict: str, reason: str) -> Resu
     path = ws.repo / DECISION_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(decision, indent=2, sort_keys=True) + "\n")
+    _audit(ws, "decision", item, {"verdict": verdict, "reason": decision["reason"]})
     return _ok(f"Recorded: {verdict} {item}.", {"decision": decision, "file": DECISION_FILE})
 
 

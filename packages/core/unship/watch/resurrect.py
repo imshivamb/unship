@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from unship import audit
 from unship.analyze.evidence import load_events
 from unship.analyze.static_graph import analyze
 from unship.policy import Project, load_policy
@@ -155,6 +156,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             summary = resurrect(args.repo, ident, hit_evidence(events, ident), now, project)
             texts.append(explanation(summary))
+            data = {"id": ident, "hits": summary["evidence"]["hits"]}
+            audit.append(args.repo, "resurrect", summary["item"], audit.default_actor(), None, data)
         except ResurrectError as error:
             print(f"error: {error}", file=sys.stderr)
             return 1

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from repo_helpers import git
+from unship import audit
 from unship.mcp.tools import (
     TOOLS,
     apply_resurrection_tool,
@@ -79,12 +80,27 @@ def test_apply_tombstone_edits_the_working_tree_and_never_commits(writable) -> N
     commits = git(writable.repo, "rev-list", "--count", "HEAD")
     result = apply_tombstone_tool(writable, ITEM, now="2026-10-06T12:00:00+00:00")
     assert result["ok"], result["summary"]
-    assert result["data"]["changed_files"] == ["app/routes/stats.py", "app/tombstones.json"]
+    assert result["data"]["changed_files"] == [
+        ".unship/audit.jsonl",
+        "app/routes/stats.py",
+        "app/tombstones.json",
+    ]
     assert "Nothing is committed" in result["summary"]
     assert "## Tombstone: `GET /stats/year-in-review`" in result["data"]["mr_section"]
     assert git(writable.repo, "rev-list", "--count", "HEAD") == commits
     status = git(writable.repo, "status", "--porcelain")
     assert "app/routes/stats.py" in status and "app/tombstones.json" in status
+
+    # The change is in the audit trail, tied to the evidence it was made on.
+    (entry,) = audit.read(writable.repo / audit.AUDIT_FILE)
+    assert (entry["event"], entry["item"], entry["actor"]["type"]) == ("tombstone", ITEM, "agent")
+    assert entry["evidence"] == audit.evidence_hash(writable.evidence)
+    assert audit.main(["verify", "--repo", str(writable.repo)]) == 0
+    trail = writable.repo / audit.AUDIT_FILE
+    trail.write_text(trail.read_text().replace('"mode":"observe"', '"mode":"block"'))
+    assert audit.main(["verify", "--repo", str(writable.repo)]) == 1
+    refused = record_decision(writable, ITEM, "skip", "a reason")
+    assert not refused["ok"] and "audit trail is broken" in refused["summary"]
 
 
 def test_write_tools_refuse_unsafe_requests(writable) -> None:

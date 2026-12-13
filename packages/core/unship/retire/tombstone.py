@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from unship import audit
 from unship.analyze.static_graph import analyze
 from unship.evidence import items_with
 from unship.policy import Project, load_policy
@@ -224,6 +225,14 @@ def main(argv: list[str] | None = None) -> int:
     except TombstoneError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    audit.append(
+        args.repo,
+        "tombstone",
+        args.item,
+        audit.default_actor(),
+        audit.evidence_hash(args.evidence),
+        {"id": summary["id"], "mode": summary["mode"]},
+    )
     text = render(summary)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

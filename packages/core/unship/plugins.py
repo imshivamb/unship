@@ -83,7 +83,8 @@ class Reporter(Protocol):
     name: str
 
     def report(self, document: dict[str, Any]) -> str:
-        """Deliver ``document`` (evidence.v1); return a short line saying where it went."""
+        """Deliver ``document`` (evidence.v1); return a short line saying where it went, or
+        an empty string when the delivery itself is the visible output."""
         ...
 
 

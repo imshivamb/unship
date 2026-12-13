@@ -44,6 +44,7 @@ from unship.analyze.static_graph import PythonAnalyzer
 from unship.evidence import FILE_NAME, build_document
 from unship.model import Ref, StaticModel, mentioned_in_config
 from unship.policy import Policy, load_policy, parse_duration
+from unship.report import ReportError
 from unship.retire.tombstone import PHASE_RULE
 
 if TYPE_CHECKING:
@@ -1026,6 +1027,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--collector", default="recorder", help="Collector plugin name")
     parser.add_argument("--analyzer", default="python", help="Analyzer plugin name")
     parser.add_argument(
+        "--report",
+        action="append",
+        help="Reporter plugin name; repeat for several (default: terminal)",
+    )
+    parser.add_argument(
         "--repo-name",
         default=os.environ.get("GITHUB_REPOSITORY"),
         help="owner/name on the code host (default: $GITHUB_REPOSITORY)",
@@ -1054,6 +1060,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         collector = plugins.load("collector", args.collector)
         analyzer = plugins.load("analyzer", args.analyzer)
+        reporters = [plugins.load("reporter", name) for name in args.report or ["terminal"]]
     except plugins.PluginError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -1077,12 +1084,16 @@ def main(argv: list[str] | None = None) -> int:
         result, repo_name=args.repo_name, analyzer=args.analyzer, collector=args.collector
     )
     data, report = write_outputs(result, args.out, document)
-    print(
-        f"{result['status']}: {len(result['candidates'])} candidates, "
-        f"{len(result['escalated'])} escalated, {len(result['skipped'])} skipped"
-    )
-    print(f"wrote {data} and {report}")
-    return 0
+    print(f"wrote {data} and {report}", file=sys.stderr)
+    failed = False
+    for reporter in reporters:
+        try:
+            if status := reporter.report(document):
+                print(f"{reporter.name}: {status}", file=sys.stderr)
+        except ReportError as error:
+            print(f"error: {reporter.name}: {error}", file=sys.stderr)
+            failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

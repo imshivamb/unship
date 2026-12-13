@@ -49,7 +49,21 @@ class MergeCriteria:
 
 
 @dataclass(frozen=True)
+class Project:
+    """What Unship analyzes in the repo, and where its own files live."""
+
+    source: tuple[str, ...]  # package directories, repo-relative; their parent is the import root
+    tests: tuple[str, ...] = ("tests",)  # references from here never count as live usage
+    tool_tests: tuple[str, ...] = ()  # tests of tooling, not of the app; never removed with it
+    flags_file: str | None = None  # JSON object of flag name -> configured value
+    flags_check: str | None = None  # ``module:function`` that reads a flag
+    tombstone_registry: str = ".unship/tombstones.json"
+    tombstone_import: str = "from unship.runtime import tombstoned"
+
+
+@dataclass(frozen=True)
 class Policy:
+    project: Project
     mode: str
     windows: Windows
     min_requests: int
@@ -108,6 +122,7 @@ def parse_policy(data: Any) -> Policy:
         data,
         "policy",
         required={
+            "project",
             "tombstones",
             "windows",
             "evidence",
@@ -141,6 +156,7 @@ def parse_policy(data: Any) -> Policy:
         },
     )
     return Policy(
+        project=_project(root["project"]),
         mode=mode,
         windows=Windows(**{k: parse_duration(v) for k, v in windows.items()}),
         min_requests=_number(evidence["min_requests"], "evidence.min_requests", int, minimum=0),
@@ -182,6 +198,47 @@ def _mapping(
     if unknown:
         raise PolicyError(f"{where} has unknown key(s) {', '.join(sorted(unknown))}")
     return value
+
+
+def _project(value: Any) -> Project:
+    item = _mapping(
+        value,
+        "project",
+        required={"source"},
+        optional=frozenset({"tests", "tool_tests", "flags", "tombstones"}),
+    )
+    flags = _mapping(item.get("flags", {}), "project.flags", set(), frozenset({"file", "check"}))
+    if bool(flags.get("file")) != bool(flags.get("check")):
+        raise PolicyError("project.flags needs both file and check, or neither")
+    check = flags.get("check")
+    if check is not None and not re.fullmatch(r"[\w.]+:\w+", _text(check, "project.flags.check")):
+        raise PolicyError(f"project.flags.check must look like 'module:function', not {check!r}")
+    tombstones = _mapping(
+        item.get("tombstones", {}), "project.tombstones", set(), frozenset({"registry", "import"})
+    )
+    defaults = Project(source=())
+    return Project(
+        source=_paths(item["source"], "project.source", allow_empty=False),
+        tests=_paths(item.get("tests", list(defaults.tests)), "project.tests"),
+        tool_tests=_paths(item.get("tool_tests", []), "project.tool_tests"),
+        flags_file=_text(flags["file"], "project.flags.file") if flags.get("file") else None,
+        flags_check=check,
+        tombstone_registry=_text(
+            tombstones.get("registry", defaults.tombstone_registry), "project.tombstones.registry"
+        ),
+        tombstone_import=_text(
+            tombstones.get("import", defaults.tombstone_import), "project.tombstones.import"
+        ),
+    )
+
+
+def _paths(value: Any, where: str, allow_empty: bool = True) -> tuple[str, ...]:
+    if not isinstance(value, list) or not (value or allow_empty):
+        raise PolicyError(f"{where} must be a {'' if allow_empty else 'non-empty '}list of paths")
+    paths = tuple(_text(v, f"{where}[{i}]").strip("/") for i, v in enumerate(value))
+    if any(p.startswith("..") or p.startswith("/") for p in paths):
+        raise PolicyError(f"{where} must hold repo-relative paths")
+    return paths
 
 
 def _list(root: dict[str, Any], key: str) -> list[Any]:

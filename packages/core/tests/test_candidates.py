@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.db import connect
 from app.main import create_app
 from app.seed import seed
-from repo_helpers import SHELF
+from repo_helpers import SHELF, SHELF_PROJECT
 from tests.test_seeded_cruft import CASES
 from traffic.generate import TrafficGenerator, in_process_sender
 from unship.analyze.candidates import main, map_usage, render_report
@@ -91,7 +91,7 @@ def test_escalations_are_exactly_the_seeded_error_paths(result) -> None:
 
 def test_every_protected_case_is_skipped_for_the_right_reason(result) -> None:
     skipped = {(s["kind"], s["symbol"]): s for s in result["skipped"]}
-    functions = analyze(SHELF).functions
+    functions = analyze(SHELF, SHELF_PROJECT).functions
     for case in CASES:
         if not case["expected"].startswith("protected-"):
             continue

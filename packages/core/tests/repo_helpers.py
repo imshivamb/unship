@@ -9,7 +9,10 @@ import time
 import urllib.request
 from pathlib import Path
 
+from unship.policy import load_policy
+
 SHELF = Path(__file__).resolve().parents[3] / "examples" / "shelf"  # the demo app under test
+SHELF_PROJECT = load_policy(SHELF / ".unship/policy.yml").project
 GIT = ["git", "-c", "user.name=Unship Test", "-c", "user.email=test@example.invalid"]
 
 

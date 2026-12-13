@@ -19,11 +19,11 @@ Classification of a function that never ran in the window:
 - in a module that uses dynamic dispatch -> escalated;
 - otherwise -> candidate.
 
-Tombstones (``app/tombstones.json``) are judged on their own evidence, even when the window
-has too little traffic: any hit means resurrect; no hits through a gap-free grace period
-means a hard-delete candidate; a telemetry gap keeps the tombstone waiting, and a gap that
-lasts more than twice the grace period after it ends is escalated to a human. Tombstoned
-code is never proposed again as a fresh candidate.
+Tombstones (the registry at ``project.tombstones.registry``) are judged on their own
+evidence, even when the window has too little traffic: any hit means resurrect; no hits
+through a gap-free grace period means a hard-delete candidate; a telemetry gap keeps the
+tombstone waiting, and a gap that lasts more than twice the grace period after it ends is
+escalated to a human. Tombstoned code is never proposed again as a fresh candidate.
 """
 
 import argparse
@@ -48,12 +48,11 @@ from unship.analyze.static_graph import (
     mentioned_in_config,
 )
 from unship.policy import Policy, load_policy, parse_duration
-from unship.retire.tombstone import PHASE_RULE, REGISTRY
+from unship.retire.tombstone import PHASE_RULE
 
 DIRECT_PHASE = {"dependency": "remove", "flag": "remove", "image": "remove"}
 
 KIND_ORDER = {"endpoint": 0, "function": 1, "flag": 2, "dependency": 3, "image": 4}
-FLAGS_FILE = "app/flags.json"
 BUILD_TOOLS = ("build-essential", "gcc", "g++", "make", "git", "curl", "vim", "libpq-dev")
 
 
@@ -115,18 +114,22 @@ def map_usage(
         )
     result["status"] = "insufficient_evidence" if problems else "ok"
     result["problems"] = problems
-    registry_path = repo / REGISTRY
+    project = policy.project
+    registry_path = repo / project.tombstone_registry
     registry = json.loads(registry_path.read_text()) if registry_path.exists() else {}
     tombstones = evaluate_tombstones(registry, events, policy.windows.grace, now)
     result["tombstones"] = tombstones
     if not problems:
         tombstoned = {s for entry in registry.values() for s in entry["symbols"]}
-        _Classifier(repo, analyze(repo), evidence, policy, now, list(open_refs), tombstoned).run(
-            result
-        )
+        model = analyze(repo, project)
+        _Classifier(repo, model, evidence, policy, now, list(open_refs), tombstoned).run(result)
     result["candidates"] = sorted(
         result["candidates"]
-        + [_hard_delete(t) for t in tombstones if t["decision"] == "hard-delete"],
+        + [
+            _hard_delete(t, project.tombstone_registry)
+            for t in tombstones
+            if t["decision"] == "hard-delete"
+        ],
         key=lambda c: (KIND_ORDER[c["kind"]], c["symbol"]),
     )
     result["escalated"] = _sorted(
@@ -135,7 +138,7 @@ def map_usage(
             {
                 "kind": t["kind"],
                 "symbol": t["item"],
-                "file": REGISTRY,
+                "file": project.tombstone_registry,
                 "line": 1,
                 "reason": "tombstone-telemetry-gap",
                 "detail": t["detail"],
@@ -230,11 +233,11 @@ def evaluate_tombstones(
     return out
 
 
-def _hard_delete(tombstone: dict[str, Any]) -> dict[str, Any]:
+def _hard_delete(tombstone: dict[str, Any], registry: str) -> dict[str, Any]:
     return {
         "kind": tombstone["kind"],
         "symbol": tombstone["item"],
-        "file": REGISTRY,
+        "file": registry,
         "line": 1,
         "phase": "hard-delete",
         "confidence": "high",
@@ -297,9 +300,12 @@ class _Classifier:
         self.now = now
         self.open_refs = open_refs
         self.calls = evidence.calls
-        self.test_symbols, self.test_routes = collect_test_references(repo, model)
-        flags_path = repo / FLAGS_FILE
-        self.flags = json.loads(flags_path.read_text()) if flags_path.exists() else {}
+        self.test_symbols, self.test_routes = collect_test_references(repo, model, policy.project)
+        self.flags_file = policy.project.flags_file
+        flags_path = repo / self.flags_file if self.flags_file else None
+        self.flags = (
+            json.loads(flags_path.read_text()) if flags_path and flags_path.exists() else {}
+        )
         self.handlers = {r.handler: r for r in model.routes}
         self.refs_to = self._expanded_refs()
         self.roots = self._static_roots()
@@ -622,13 +628,13 @@ class _Classifier:
             branch = sorted(
                 s for s, refs in flag_refs.items() if any(r.flag[0] == name for r in refs)
             )
-            config_line = _json_key_line(self.repo / FLAGS_FILE, name)
+            config_line = _json_key_line(self.repo / self.flags_file, name)
             if not checks:
                 items.append(
                     Item(
                         "flag",
                         name,
-                        FLAGS_FILE,
+                        self.flags_file,
                         config_line,
                         evidence={"config": value, "read_by": []},
                         warnings=["no code reads this flag; only the config entry is left"],
@@ -641,7 +647,7 @@ class _Classifier:
             item = Item(
                 "flag",
                 name,
-                FLAGS_FILE,
+                self.flags_file,
                 config_line,
                 functions=branch,
                 includes=sorted(self._collapse(branch)),

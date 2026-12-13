@@ -26,7 +26,6 @@ from unship.prove.report import headline
 from unship.retire.tombstone import (
     DIRECT_KINDS,
     PHASE_RULE,
-    REGISTRY,
     TombstoneError,
     apply_tombstone,
     load_registry,
@@ -160,7 +159,7 @@ def get_item_evidence(ws: Workspace, symbol: str) -> Result:
 def get_tombstone_decisions(ws: Workspace, now: str | None = None) -> Result:
     """Decide every tombstone now, from the registry, the recordings and the policy."""
     policy = load_policy(ws.policy)
-    registry = load_registry(ws.repo)
+    registry = load_registry(ws.repo, policy.project)
     events = load_events(ws.recordings) if ws.recordings.exists() else []
     moment = datetime.fromisoformat(now) if now else datetime.now(UTC)
     decisions = evaluate_tombstones(registry, events, policy.windows.grace, moment)
@@ -212,10 +211,11 @@ def apply_tombstone_tool(ws: Workspace, item: str, now: str | None = None) -> Re
             policy.tombstone_mode,
             moment,
             policy.windows.grace.total_seconds() / 86400,
+            policy.project,
         )
     except TombstoneError as error:
         return _refuse(f"Refused: {error}", {"item": item})
-    files = _changed_files(ws, summary["symbols"])
+    files = _changed_files(ws, policy, summary["symbols"])
     return _ok(
         f"Tombstoned {item} as {summary['id']} ({summary['mode']} mode) in the working tree: "
         f"{', '.join(files)}. Nothing is committed.",
@@ -229,10 +229,10 @@ def apply_resurrection_tool(ws: Workspace, tombstone_id: str, now: str | None = 
     if isinstance(guard, dict):
         return guard
     policy, _ = guard
-    entry = load_registry(ws.repo).get(tombstone_id)
+    entry = load_registry(ws.repo, policy.project).get(tombstone_id)
     if entry is None:
         return _refuse(f"Refused: there is no tombstone {tombstone_id}.", {"id": tombstone_id})
-    model = analyze(ws.repo)
+    model = analyze(ws.repo, policy.project)
     for symbol in entry["symbols"]:
         reason = policy.protected_path_reason(model.functions[symbol].file)
         if reason:
@@ -243,10 +243,10 @@ def apply_resurrection_tool(ws: Workspace, tombstone_id: str, now: str | None = 
     evidence = hit_evidence(events, tombstone_id)
     moment = datetime.fromisoformat(now) if now else datetime.now(UTC)
     try:
-        summary = resurrect(ws.repo, tombstone_id, evidence, moment)
+        summary = resurrect(ws.repo, tombstone_id, evidence, moment, policy.project)
     except ResurrectError as error:
         return _refuse(f"Refused: {error}", {"id": tombstone_id, "evidence": evidence})
-    files = _changed_files(ws, summary["symbols"])
+    files = _changed_files(ws, policy, summary["symbols"])
     return _ok(
         f"Resurrected {summary['item']} after {evidence['hits']} hits; marked keep in the "
         f"working tree: {', '.join(files)}. Nothing is committed.",
@@ -318,10 +318,10 @@ def _locate(report: dict[str, Any], symbol: str) -> tuple[str, dict[str, Any]] |
     return None
 
 
-def _changed_files(ws: Workspace, symbols: list[str]) -> list[str]:
-    model = analyze(ws.repo)
+def _changed_files(ws: Workspace, policy: Policy, symbols: list[str]) -> list[str]:
+    model = analyze(ws.repo, policy.project)
     files = {model.functions[s].file for s in symbols if s in model.functions}
-    return sorted(files | {REGISTRY})
+    return sorted(files | {policy.project.tombstone_registry})
 
 
 def _rel(ws: Workspace, path: Path) -> str:

@@ -17,7 +17,8 @@ from typing import Any
 
 from unship.analyze.evidence import load_events
 from unship.analyze.static_graph import analyze
-from unship.retire.tombstone import IMPORT_LINE, load_registry, write_registry
+from unship.policy import Project, load_policy
+from unship.retire.tombstone import load_registry, write_registry
 
 
 class ResurrectError(Exception):
@@ -46,15 +47,17 @@ def hit_evidence(events: list[dict[str, Any]], ident: str) -> dict[str, Any]:
     }
 
 
-def resurrect(repo: Path, ident: str, evidence: dict[str, Any], now: datetime) -> dict[str, Any]:
+def resurrect(
+    repo: Path, ident: str, evidence: dict[str, Any], now: datetime, project: Project
+) -> dict[str, Any]:
     """Remove the tombstone for ``ident``, add the keep marker, drop the registry entry."""
-    registry = load_registry(repo)
+    registry = load_registry(repo, project)
     entry = registry.pop(ident, None)
     if entry is None:
         raise ResurrectError(f"no tombstone with id {ident!r}")
     if not evidence["hits"]:
         raise ResurrectError(f"{ident} has no recorded hits; nothing to resurrect")
-    model = analyze(repo)
+    model = analyze(repo, project)
     since = entry["since"][:10]
     marker = (
         f"# unship: keep (resurrected {now.date()}: {evidence['hits']} hits after "
@@ -62,8 +65,8 @@ def resurrect(repo: Path, ident: str, evidence: dict[str, Any], now: datetime) -
     )
     for symbol in entry["symbols"]:
         path = repo / model.functions[symbol].file
-        _restore(path, symbol.split(":")[1], ident, marker)
-    write_registry(repo, registry)
+        _restore(path, symbol.split(":")[1], ident, marker, project.tombstone_import)
+    write_registry(repo, project, registry)
     return {
         "id": ident,
         **entry,
@@ -73,7 +76,7 @@ def resurrect(repo: Path, ident: str, evidence: dict[str, Any], now: datetime) -
     }
 
 
-def _restore(path: Path, qualname: str, ident: str, marker: str) -> None:
+def _restore(path: Path, qualname: str, ident: str, marker: str, import_line: str) -> None:
     lines = path.read_text().splitlines(keepends=True)
     decorator = f'@tombstoned("{ident}")'
     lines = [line for line in lines if line.strip() != decorator]
@@ -84,7 +87,7 @@ def _restore(path: Path, qualname: str, ident: str, marker: str) -> None:
     lines.insert(first - 1, f"{indent}{marker}\n")
     text = "".join(lines)
     if "@tombstoned(" not in text:
-        text = text.replace(IMPORT_LINE + "\n", "")
+        text = text.replace(import_line + "\n", "")
     path.write_text(text)
 
 
@@ -133,20 +136,25 @@ def main(argv: list[str] | None = None) -> int:
     target.add_argument("--all-hit", action="store_true", help="every tombstone with hits")
     parser.add_argument("--recordings", type=Path, default=Path("recordings"))
     parser.add_argument("--repo", type=Path, default=Path("."))
+    parser.add_argument(
+        "--policy", type=Path, default=None, help="default: <repo>/.unship/policy.yml"
+    )
     parser.add_argument("--now", type=datetime.fromisoformat, default=None)
     parser.add_argument("--out", type=Path, default=None, help="write the issue text here")
     args = parser.parse_args(argv)
+    project = load_policy(args.policy or args.repo / ".unship/policy.yml").project
     events = load_events(args.recordings)
     now = args.now or datetime.now(UTC)
     ids = (
         [args.id]
         if args.id
-        else sorted(i for i in load_registry(args.repo) if hit_evidence(events, i)["hits"])
+        else sorted(i for i in load_registry(args.repo, project) if hit_evidence(events, i)["hits"])
     )
     texts = []
     for ident in ids:
         try:
-            texts.append(explanation(resurrect(args.repo, ident, hit_evidence(events, ident), now)))
+            summary = resurrect(args.repo, ident, hit_evidence(events, ident), now, project)
+            texts.append(explanation(summary))
         except ResurrectError as error:
             print(f"error: {error}", file=sys.stderr)
             return 1

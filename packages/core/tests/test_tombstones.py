@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app.db import connect
 from app.main import create_app
 from app.seed import USERS, seed, token_for
-from repo_helpers import Server, copy_working_tree
+from repo_helpers import SHELF_PROJECT, Server, copy_working_tree
 from traffic.generate import TrafficGenerator, in_process_sender
 from traffic.generate import main as generate_main
 from unship.analyze.candidates import evaluate_tombstones, map_usage
@@ -52,7 +52,9 @@ CANDIDATES = {
 
 def tombstoned_repo(tmp_path: Path, mode: str, item: str = ITEM) -> tuple[Path, dict]:
     repo = copy_working_tree(tmp_path / "repo")
-    summary = apply_tombstone(repo, CANDIDATES, item, mode, NOW, grace_days=7)
+    summary = apply_tombstone(
+        repo, CANDIDATES, item, mode, NOW, grace_days=7, project=SHELF_PROJECT
+    )
     return repo, summary
 
 
@@ -152,12 +154,16 @@ def test_only_endpoints_and_functions_are_tombstoned(tmp_path) -> None:
     repo = copy_working_tree(tmp_path / "repo")
     for item in ("openpyxl", "search_ranking_v2", "Dockerfile"):
         with pytest.raises(TombstoneError, match="removed directly"):
-            apply_tombstone(repo, CANDIDATES, item, "observe", NOW, 7)
+            apply_tombstone(repo, CANDIDATES, item, "observe", NOW, 7, SHELF_PROJECT)
     with pytest.raises(TombstoneError, match="not a current candidate"):
-        apply_tombstone(repo, CANDIDATES, "GET /users/me", "observe", NOW, 7)
-    apply_tombstone(repo, CANDIDATES, "app.services.urls:canonical_url", "observe", NOW, 7)
+        apply_tombstone(repo, CANDIDATES, "GET /users/me", "observe", NOW, 7, SHELF_PROJECT)
+    apply_tombstone(
+        repo, CANDIDATES, "app.services.urls:canonical_url", "observe", NOW, 7, SHELF_PROJECT
+    )
     with pytest.raises(TombstoneError, match="already tombstoned"):
-        apply_tombstone(repo, CANDIDATES, "app.services.urls:canonical_url", "observe", NOW, 7)
+        apply_tombstone(
+            repo, CANDIDATES, "app.services.urls:canonical_url", "observe", NOW, 7, SHELF_PROJECT
+        )
     assert "removed directly" in PHASE_RULE
 
 
@@ -196,7 +202,9 @@ def test_resurrect_restores_the_code_and_marks_it_keep(tmp_path) -> None:
     repo, summary = tombstoned_repo(tmp_path, "observe")
     evidence = hit_evidence(hit_events(summary["id"], 3), summary["id"])
     assert (evidence["hits"], evidence["callers"]) == (3, ["ab12cd34"])
-    result = resurrect(repo, summary["id"], evidence, datetime(2026, 10, 7, 10, tzinfo=UTC))
+    result = resurrect(
+        repo, summary["id"], evidence, datetime(2026, 10, 7, 10, tzinfo=UTC), SHELF_PROJECT
+    )
 
     source = (repo / "app/routes/stats.py").read_text()
     assert "tombstoned" not in source
@@ -205,7 +213,7 @@ def test_resurrect_restores_the_code_and_marks_it_keep(tmp_path) -> None:
         '2026-10-06)\n@router.get("/stats/year-in-review")\ndef year_in_review('
     ) in source
     assert json.loads((repo / "app/tombstones.json").read_text()) == {}
-    assert analyze(repo).functions["app.routes.stats:year_in_review"].keep_marker
+    assert analyze(repo, SHELF_PROJECT).functions["app.routes.stats:year_in_review"].keep_marker
     lint = subprocess.run(
         [sys.executable, "-m", "ruff", "check", "app"], cwd=repo, capture_output=True, text=True
     )
@@ -349,7 +357,7 @@ def test_year_in_review_tombstoned_hit_in_rare_mode_then_resurrected(tmp_path) -
     assert ITEM in {c["symbol"] for c in before["candidates"]}
 
     # 2. Tombstone it as a code change, then serve the tombstoned tree.
-    summary = apply_tombstone(repo, before, ITEM, "observe", datetime.now(UTC), 7)
+    summary = apply_tombstone(repo, before, ITEM, "observe", datetime.now(UTC), 7, SHELF_PROJECT)
     second = tmp_path / "rec2"
     server = Server(
         repo,
@@ -375,7 +383,7 @@ def test_year_in_review_tombstoned_hit_in_rare_mode_then_resurrected(tmp_path) -
     # 4. Resurrect: keep marker, explanation with the evidence.
     evidence = hit_evidence(all_events, summary["id"])
     assert evidence["routes"] == ["GET /stats/year-in-review"]
-    result = resurrect(repo, summary["id"], evidence, now)
+    result = resurrect(repo, summary["id"], evidence, now, SHELF_PROJECT)
     assert f"called it {evidence['hits']} times" in explanation(result)
 
     # 5. Next mapping run: protected by the keep marker, no tombstone left.

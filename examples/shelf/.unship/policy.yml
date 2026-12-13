@@ -4,6 +4,17 @@
 
 mode: hands-off  # report-only | supervised | hands-off
 
+project:
+  source: [app]                 # packages Unship analyzes
+  tests: [tests]                # references from tests never count as live usage
+  tool_tests: [tests/traffic]   # tests of the traffic generator, not of the app
+  flags:
+    file: app/flags.json
+    check: app.flags:is_enabled
+  tombstones:
+    registry: app/tombstones.json
+    import: from app.tombstones import tombstoned
+
 windows:
   observation: 30d  # zero requests and zero calls over this whole window
   recency: 30d      # code added more recently than this is never proposed

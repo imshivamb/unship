@@ -20,10 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from unship.analyze.static_graph import analyze
-from unship.policy import load_policy
+from unship.policy import Project, load_policy
 
-REGISTRY = "app/tombstones.json"
-IMPORT_LINE = "from app.tombstones import tombstoned"
 DIRECT_KINDS = ("dependency", "flag", "image")
 PHASE_RULE = (
     "Endpoints and helper functions are tombstoned first; dependencies, the stale flag and "
@@ -41,13 +39,17 @@ def tombstone_id(symbol: str) -> str:
     return "ts-" + re.sub(r"[^a-z0-9]+", "-", symbol.lower()).strip("-")
 
 
-def load_registry(repo: Path) -> dict[str, dict[str, Any]]:
-    path = repo / REGISTRY
+def load_registry(repo: Path, project: Project) -> dict[str, dict[str, Any]]:
+    """The tombstone registry: tombstone id -> entry."""
+    path = repo / project.tombstone_registry
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def write_registry(repo: Path, registry: dict[str, dict[str, Any]]) -> None:
-    (repo / REGISTRY).write_text(json.dumps(registry, indent=2, sort_keys=True) + "\n")
+def write_registry(repo: Path, project: Project, registry: dict[str, dict[str, Any]]) -> None:
+    """Write the registry with stable key order."""
+    path = repo / project.tombstone_registry
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(registry, indent=2, sort_keys=True) + "\n")
 
 
 def apply_tombstone(
@@ -57,6 +59,7 @@ def apply_tombstone(
     mode: str,
     now: datetime,
     grace_days: float,
+    project: Project,
 ) -> dict[str, Any]:
     """Decorate the item's code with ``@tombstoned`` and add its registry entry."""
     candidate = next((c for c in candidates.get("candidates", []) if c["symbol"] == item), None)
@@ -66,11 +69,11 @@ def apply_tombstone(
         raise TombstoneError(f"{item!r} is a {candidate['kind']}: {PHASE_RULE}")
     if candidate.get("phase") == "hard-delete":
         raise TombstoneError(f"{item!r} has passed its grace period; delete it instead")
-    registry = load_registry(repo)
+    registry = load_registry(repo, project)
     if any(entry["item"] == item for entry in registry.values()):
         raise TombstoneError(f"{item!r} is already tombstoned")
 
-    model = analyze(repo)
+    model = analyze(repo, project)
     if candidate["kind"] == "endpoint":
         targets = [candidate["evidence"]["handler"]]
     elif item.endswith(":*"):
@@ -80,7 +83,12 @@ def apply_tombstone(
         targets = [item]
     ident = tombstone_id(item)
     for symbol in targets:
-        _decorate(repo / model.functions[symbol].file, symbol.split(":")[1], ident)
+        _decorate(
+            repo / model.functions[symbol].file,
+            symbol.split(":")[1],
+            ident,
+            project.tombstone_import,
+        )
     registry[ident] = {
         "item": item,
         "kind": candidate["kind"],
@@ -90,7 +98,7 @@ def apply_tombstone(
         "reason": "no requests and no calls in the observation window "
         f"{candidates['window']['start']} to {candidates['window']['end']}",
     }
-    write_registry(repo, registry)
+    write_registry(repo, project, registry)
     grace_ends = now.timestamp() + grace_days * 86400
     return {
         "id": ident,
@@ -99,14 +107,14 @@ def apply_tombstone(
     }
 
 
-def _decorate(path: Path, qualname: str, ident: str) -> None:
+def _decorate(path: Path, qualname: str, ident: str, import_line: str) -> None:
     lines = path.read_text().splitlines(keepends=True)
     node = _find_def(ast.parse("".join(lines)), qualname)
     indent = lines[node.lineno - 1][: node.col_offset]
     lines.insert(node.lineno - 1, f'{indent}@tombstoned("{ident}")\n')
     text = "".join(lines)
-    if IMPORT_LINE not in text:
-        text = _add_import(text)
+    if import_line not in text:
+        text = _add_import(text, import_line)
     path.write_text(text)
 
 
@@ -127,15 +135,22 @@ def _find_def(tree: ast.Module, qualname: str) -> ast.FunctionDef | ast.AsyncFun
     raise TombstoneError(f"cannot find def {qualname}")
 
 
-def _add_import(text: str) -> str:
-    """Insert the import in sorted position among the ``from app...`` imports."""
+def _add_import(text: str, import_line: str) -> str:
+    """Insert ``import_line`` in sorted position among imports from the same top-level
+    package, or as its own group after the last import."""
+    target = ast.parse(import_line).body[0]
+    if not isinstance(target, ast.ImportFrom) or not target.module:
+        raise TombstoneError(f"the tombstone import must be 'from X import Y': {import_line!r}")
+    top = target.module.split(".")[0]
     tree = ast.parse(text)
     imports = [n for n in tree.body if isinstance(n, ast.Import | ast.ImportFrom)]
     app_imports = [
-        n for n in imports if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("app")
+        n
+        for n in imports
+        if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == top
     ]
     lines = text.splitlines(keepends=True)
-    after = next((n for n in app_imports if n.module > "app.tombstones"), None)
+    after = next((n for n in app_imports if n.module > target.module), None)
     if after is not None:
         index = after.lineno - 1
     elif app_imports:
@@ -146,7 +161,7 @@ def _add_import(text: str) -> str:
         index += 1
     else:
         index = 0
-    lines.insert(index, IMPORT_LINE + "\n")
+    lines.insert(index, import_line + "\n")
     return "".join(lines)
 
 
@@ -201,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             args.mode or policy.tombstone_mode,
             args.now or datetime.now(UTC),
             policy.windows.grace.total_seconds() / 86400,
+            policy.project,
         )
     except TombstoneError as error:
         print(f"error: {error}", file=sys.stderr)

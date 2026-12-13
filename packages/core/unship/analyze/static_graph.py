@@ -1,8 +1,9 @@
 """Static analysis of the app package: what exists and what refers to what.
 
 Rules:
-- Only ``app/`` is analyzed. References from ``tests/`` are collected separately and never
-  count as live usage; nothing in ``traffic/`` counts.
+- Only the policy's ``project.source`` packages are analyzed. References from
+  ``project.tests`` are collected separately and never count as live usage; tests of
+  tooling (``project.tool_tests``) are not app tests.
 - Import statements are not references. Decoration is not a reference to the decorated
   function: route registration (``@router.get(...)``) only tells us which function serves
   a route. The decorator expression itself is code that runs where the ``def`` is, so it
@@ -11,7 +12,8 @@ Rules:
   ``if __name__ == "__main__":`` blocks, ``[project.scripts]`` entries and
   ``python -m module`` or ``module:function`` mentions in deployment config.
 - A reference to a class counts as a reference to all of its methods.
-- References inside ``if is_enabled("flag"):`` branches carry the flag and branch value.
+- References inside ``if <flag check>("flag"):`` branches carry the flag and branch value;
+  the flag check function is ``project.flags.check``.
 """
 
 import ast
@@ -20,7 +22,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ANALYZED_PACKAGE = "app"
+from unship.policy import Project
+
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 KEEP_MARKER = "unship: keep"
 DYNAMIC_CALLS = {"getattr", "__import__", "globals", "locals", "import_module"}
@@ -35,7 +38,6 @@ CONFIG_GLOBS = (
 )
 # Tests of the automation itself mention app symbols and routes as data; they do not test
 # the app and are never removed with it.
-AUTOMATION_TESTS = ("tests/traffic/",)
 SQL_TABLE = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+([a-z_][a-z0-9_]*)", re.IGNORECASE)
 
 
@@ -102,6 +104,8 @@ class StaticModel:
     entry_modules: dict[str, str] = field(default_factory=dict)  # module -> why
     entry_functions: dict[str, str] = field(default_factory=dict)  # symbol -> why
     config_text: dict[str, str] = field(default_factory=dict)  # file -> text
+    packages: set[str] = field(default_factory=set)  # top-level packages analyzed
+    flag_check: str | None = None  # ``module:function`` that reads a flag
 
     def module_source(self, module: str) -> str:
         return f"<module>:{module}"
@@ -115,13 +119,17 @@ def module_name(path: Path, root: Path) -> str:
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
-def analyze(root: Path) -> StaticModel:
-    """Build the static model of ``root/app``."""
-    model = StaticModel()
-    files = sorted((root / ANALYZED_PACKAGE).rglob("*.py"))
+def analyze(root: Path, project: Project) -> StaticModel:
+    """Build the static model of the project's source packages under ``root``."""
+    model = StaticModel(flag_check=project.flags_check)
+    files: list[tuple[Path, Path]] = []  # (file, import root)
+    for source in project.source:
+        package = root / source
+        model.packages.add(package.name)
+        files += [(path, package.parent) for path in sorted(package.rglob("*.py"))]
     trees: dict[str, tuple[ast.Module, str, list[str]]] = {}
-    for path in files:
-        module = module_name(path, root)
+    for path, import_root in files:
+        module = module_name(path, import_root)
         source = path.read_text()
         rel = path.relative_to(root).as_posix()
         model.modules[module] = rel
@@ -240,7 +248,7 @@ def _imports(tree: ast.Module, module: str, model: StaticModel) -> dict[str, Bin
                 full = f"{base}.{alias.name}"
                 if full in model.modules:
                     bindings[name] = Binding("module", full)
-                elif base in model.modules or base.split(".")[0] == ANALYZED_PACKAGE:
+                elif base in model.modules or base.split(".")[0] in model.packages:
                     bindings[name] = Binding("symbol", f"{base}:{alias.name}")
                 else:
                     bindings[name] = Binding("external", base.split(".")[0])
@@ -248,7 +256,7 @@ def _imports(tree: ast.Module, module: str, model: StaticModel) -> dict[str, Bin
 
 
 def _module_binding(target: str, model: StaticModel) -> Binding:
-    if target in model.modules or target == ANALYZED_PACKAGE:
+    if target in model.modules or target in model.packages:
         return Binding("module", target)
     return Binding("external", target.split(".")[0])
 
@@ -390,7 +398,7 @@ class _Visitor:
         if not isinstance(test, ast.Call) or not test.args:
             return None
         binding = self._resolve(test.func, None)
-        if binding is None or binding.target != "app.flags:is_enabled":
+        if binding is None or binding.target != self.model.flag_check:
             return None
         first = test.args[0]
         if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
@@ -521,19 +529,24 @@ def mentioned_in_config(model: StaticModel, word: str) -> list[str]:
 # -- references from tests --------------------------------------------------------------------
 
 
-def collect_test_references(root: Path, model: StaticModel) -> tuple[dict[str, set[str]], dict]:
+def collect_test_references(
+    root: Path, model: StaticModel, project: Project
+) -> tuple[dict[str, set[str]], dict]:
     """App symbols and routes referenced from the app's tests: never live usage, and
-    removed together with the code. Tests of the automation are not app tests."""
+    removed together with the code. Tests of tooling are not app tests."""
     symbols: dict[str, set[str]] = {}
     routes: dict[tuple[str, str], set[str]] = {}
     route_patterns = [
         (r, re.compile("^" + re.sub(r"\\\{\w+\\\}", r"[^/]+", re.escape(r.path)) + r"(\?.*)?$"))
         for r in model.routes
     ]
-    tests_dir = root / "tests"
-    for path in sorted(tests_dir.rglob("*.py")) if tests_dir.exists() else []:
+    tool_tests = tuple(f"{t}/" for t in project.tool_tests)
+    paths = sorted(
+        {p for t in project.tests if (root / t).exists() for p in (root / t).rglob("*.py")}
+    )
+    for path in paths:
         rel = path.relative_to(root).as_posix()
-        if rel.startswith(AUTOMATION_TESTS):
+        if rel.startswith(tool_tests):
             continue
         tree = ast.parse(path.read_text(), rel)
         imports = _imports(tree, module_name(path, root), model)

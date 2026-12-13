@@ -1,10 +1,22 @@
 # Example Unship policy. Copy it to .unship/policy.yml in your repository and edit it.
-# Every key except `mode` is required. Windows accept s, m, h or d (e.g. 30d, 2h, 15m).
+# Every top-level key except `mode` is required. Windows accept s, m, h or d (e.g. 30d, 2h, 15m).
 
 # report-only: open reports and issues, change nothing (the default when `mode` is absent).
 # supervised:  propose changes; a human approves before merge and before hard delete.
 # hands-off:   merge and hard-delete on their own when every check passes.
 mode: report-only
+
+# What Unship analyzes. Paths are relative to the repository root.
+project:
+  source: [src/myapp]   # package directories; their parent directory is the import root
+  tests: [tests]        # references from tests never count as live usage
+  # tool_tests: [tests/load]          # tests of tooling, never removed with the app
+  # flags:                            # optional: a JSON flag file and the function that reads it
+  #   file: src/myapp/flags.json
+  #   check: myapp.flags:is_enabled
+  # tombstones:                       # defaults shown
+  #   registry: .unship/tombstones.json
+  #   import: from unship.runtime import tombstoned
 
 windows:
   observation: 30d  # zero requests and zero calls over this whole window

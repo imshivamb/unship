@@ -6,7 +6,7 @@
   "description": "The Unship app for Jira, Confluence and Rovo.",
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p static",
-    "build": "vite build static",
+    "build": "UNSHIP_VIEW=page vite build static && UNSHIP_VIEW=panel vite build static",
     "deploy": "npm run typecheck && npm run build && forge deploy"
   },
   "dependencies": {

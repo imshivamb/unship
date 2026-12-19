@@ -137,7 +137,7 @@ def map_usage(
     )
     symbols = {t["item"]: t["symbols"] for t in tombstones}
     for candidate in result["candidates"]:
-        candidate["origin"] = introduced_by(repo, _origin_text(candidate, symbols))
+        candidate["origin"] = introduced_by(repo, *_birthplace(candidate, symbols))
     result["escalated"] = _sorted(
         result["escalated"]
         + [
@@ -156,14 +156,20 @@ def map_usage(
     return result
 
 
-def _origin_text(candidate: dict[str, Any], tombstoned: dict[str, list[str]]) -> str:
-    """The text whose first appearance in git is the candidate's birth."""
-    kind, symbol = candidate["kind"], candidate["symbol"]
-    if kind in ("endpoint", "function"):
-        code = tombstoned.get(symbol, [candidate["evidence"].get("handler", symbol)])[0]
-        module, name = code.split(":")
-        return f"def {name.split('.')[-1]}(" if name != "*" else module.split(".")[-1]
-    return symbol
+def _birthplace(
+    candidate: dict[str, Any], tombstoned: dict[str, list[str]]
+) -> tuple[str | None, str]:
+    """The text, and the file, whose first appearance in git is the candidate's birth."""
+    kind, symbol, file = candidate["kind"], candidate["symbol"], candidate["file"]
+    if kind == "image":
+        return None, file
+    if kind not in ("endpoint", "function"):
+        return symbol, file
+    code = tombstoned.get(symbol, [candidate["evidence"].get("handler", symbol)])[0]
+    module, name = code.split(":")
+    if symbol in tombstoned:  # the candidate points at the registry, not at the code
+        file = f":(glob)**/{module.replace('.', '/')}.py"
+    return (None if name == "*" else f"def {name.split('.')[-1]}("), file
 
 
 def _alive(model: StaticModel, evidence: Evidence) -> list[dict[str, Any]]:

@@ -42,8 +42,8 @@ def line_changed_at(repo: Path, file: str, line: int) -> datetime | None:
     return _blame(repo.resolve(), file).get(line)
 
 
-def introduced_by(repo: Path, text: str) -> dict[str, Any] | None:
-    """The oldest commit that added ``text``: its author, date, pull request and issue keys.
+def introduced_by(repo: Path, text: str | None, file: str) -> dict[str, Any] | None:
+    """The oldest commit that added ``text`` to ``file``, or the file itself without a text: its author, date, pull request and issue keys.
 
     ``None`` when git cannot know: outside git, in a shallow clone, or not committed yet.
     """
@@ -54,7 +54,14 @@ def introduced_by(repo: Path, text: str) -> dict[str, Any] | None:
 
     if git("rev-parse", "--is-shallow-repository").strip() != "false":
         return None
-    commits = git("log", "--reverse", "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e", f"-S{text}")
+    commits = git(
+        "log",
+        "--reverse",
+        "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e",
+        *([f"-S{text}"] if text else []),
+        "--",
+        file,
+    )
     if not commits.strip():
         return None
     sha, author, date, subject, body = commits.split("\x1e")[0].strip("\n").split("\x1f")

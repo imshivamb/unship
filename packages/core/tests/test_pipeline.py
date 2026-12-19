@@ -176,6 +176,9 @@ def test_removal_after_the_grace_period_and_supervised_merge(shelf, forge, tmp_p
     later = tmp_path / "later"
     obtain("generate", repo, later, env_mode="shared")  # the tombstoned code in production
     assert retire(repo, later, host, POCKET, tmp_path, "--grace", "0s", "--merge") == 0
+    scanned = json.loads((tmp_path / "out" / "evidence.json").read_text())
+    (last,) = [i for i in scanned["items"] if i["symbol"] == POCKET]
+    assert last["phase"] == "hard-delete" and last["origin"]["title"] == "base"
     receipt = forge[-1]["data"]["receipt"]
     assert receipt["routes"] == [POCKET] and receipt["lines_removed"] > 90
     git(repo, "switch", "-q", "main")

@@ -11,6 +11,16 @@ project:
   flags:
     file: app/flags.json
     check: app.flags:is_enabled
+  checks:                       # every change must pass these
+    - python -m pytest -q tests/app
+  replay:                       # how to run Shelf for recordings and the replay proof
+    app: app.replay_app:create_replay_app
+    serve: app.main:app
+    seed: app.seed
+    database_env: SHELF_DB
+    principals: SELECT token_hash FROM users
+    share_tokens: SELECT token FROM shares
+    traffic: traffic.generate
 
 windows:
   observation: 30d  # zero requests and zero calls over this whole window

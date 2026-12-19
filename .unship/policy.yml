@@ -18,6 +18,16 @@ project:
   #   registry: .unship/tombstones.json
   #   import: from unship.runtime import tombstoned
 
+  # checks:                           # commands every change must pass
+  #   - python -m pytest -q
+  # replay:                           # how to run the app for the replay proof
+  #   app: myapp.replay:create_app    # factory that trusts the X-Replay-* headers
+  #   serve: myapp.main:app           # the production app
+  #   seed: myapp.seed                # python -m myapp.seed --db <file> --rng-seed <n>
+  #   database_env: MYAPP_DB          # where the app reads its SQLite path
+  #   principals: SELECT token_hash FROM users
+  #   traffic: myapp.load             # load generator, for `unship record --source generate`
+
 windows:
   observation: 30d  # zero requests and zero calls over this whole window
   recency: 30d      # code added more recently than this is never proposed

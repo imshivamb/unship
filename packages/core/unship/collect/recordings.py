@@ -14,12 +14,21 @@ Exit codes: 0 done, 2 the recordings could not be obtained.
 """
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from unship.prove.replay import ReplayError, StartupError, Version, _git, build_snapshot
+from unship.policy import PolicyError, load_policy
+from unship.prove.replay import (
+    ReplayError,
+    StartupError,
+    Version,
+    _git,
+    build_snapshot,
+    require_replay,
+)
 
 SNAPSHOT = {"ref": "seed:7", "scope": "instance"}
 RECORDING_KEY = "ci-recording-not-secret"  # pseudonyms in throwaway CI recordings
@@ -57,22 +66,29 @@ def obtain(
 def generate(
     repo: Path, ref: str, out: Path, requests: int, env_mode: str, mode: str, seed: int
 ) -> dict:
-    """Record generated traffic against ``ref`` running in its own worktree."""
-    # The traffic generator belongs to the Shelf demo app; only this source needs it.
-    from traffic.generate import TrafficGenerator, http_sender, summarize
+    """Record generated traffic against ``ref`` running in its own worktree.
 
-    root = Path(_git(repo, "rev-parse", "--show-toplevel"))
-    sha = _git(root, "rev-parse", "--verify", f"{ref}^{{commit}}")
-    worktree = (root / "var" / "replay" / "worktrees" / f"record-{sha[:12]}").resolve()
+    The app and its load generator come from the policy's ``project.replay`` section. The
+    generator is a module with a command line: ``--base-url --mode --requests --seed``. It
+    prints a JSON summary with ``requests`` and ``by_status``.
+    """
     work = out.parent / f".{out.name}-work"
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
-    if worktree.exists():
-        _git(root, "worktree", "remove", "--force", str(worktree))
-    _git(root, "worktree", "add", "--detach", str(worktree), sha)
-    version = Version("record", sha, worktree, env_mode, work / "record.log")
+    worktree: Path | None = None
+    version: Version | None = None
     try:
-        db = work / "shelf.db"
+        root = Path(_git(repo, "rev-parse", "--show-toplevel"))
+        sha = _git(root, "rev-parse", "--verify", f"{ref}^{{commit}}")
+        target = require_replay(load_policy(repo / ".unship/policy.yml").project.replay)
+        if not target.traffic:
+            raise RecordingError("the policy has no project.replay.traffic module")
+        worktree = (root / "var" / "replay" / "worktrees" / f"record-{sha[:12]}").resolve()
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        if worktree.exists():
+            _git(root, "worktree", "remove", "--force", str(worktree))
+        _git(root, "worktree", "add", "--detach", str(worktree), sha)
+        version = Version("record", sha, worktree, env_mode, work / "record.log", target)
+        db = work / "app.db"
         build_snapshot(SNAPSHOT, version, db)
         version.start(
             db,
@@ -85,18 +101,30 @@ def generate(
                 "UNSHIP_SNAPSHOT_SCOPE": SNAPSHOT["scope"],
             },
         )
-        sent = TrafficGenerator(http_sender(version.base_url), mode=mode, seed=seed).run(requests)
-    except (ReplayError, StartupError) as error:
+        options = {"--base-url": version.base_url, "--mode": mode}
+        options |= {"--requests": str(requests), "--seed": str(seed)}
+        sent = subprocess.run(
+            version.python("-m", target.traffic, *(part for o in options.items() for part in o)),
+            cwd=worktree,
+            env=version.env(),
+            capture_output=True,
+            text=True,
+        )
+    except (PolicyError, ReplayError, StartupError) as error:
         raise RecordingError(str(error)) from error
     finally:
-        version.stop()  # SIGTERM: the app shuts down cleanly and writes its stop marker
-        subprocess.run(
-            ["git", "worktree", "remove", "--force", str(worktree)], cwd=root, capture_output=True
-        )
+        if version:
+            version.stop()  # SIGTERM: the app shuts down cleanly and writes its stop marker
+        if worktree:
+            subprocess.run(
+                ["git", "worktree", "remove", "--force", str(worktree)],
+                cwd=repo,
+                capture_output=True,
+            )
         shutil.rmtree(work, ignore_errors=True)
-    summary = summarize(sent)
-    if any(int(status) >= 500 for status in summary["by_status"]):
-        raise RecordingError(f"the recorded run answered 5xx: {summary['by_status']}")
+    if sent.returncode != 0:
+        raise RecordingError(f"the load generator failed:\n{(sent.stderr or sent.stdout)[-2000:]}")
+    summary = json.loads(sent.stdout)
     return {
         "source": "generate",
         "commit": sha,

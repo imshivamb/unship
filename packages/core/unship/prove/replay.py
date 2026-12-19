@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from unship.analyze.evidence import load_events
-from unship.policy import PolicyError, load_policy
+from unship.policy import PolicyError, Replay, load_policy
 from unship.prove.normalize import normalize_body
 from unship.prove.report import body_changes, render_markdown
 
@@ -54,11 +54,10 @@ REQUEST_TIMEOUT = 30.0
 DROPPED_ENV = (
     "UNSHIP_RECORDING",
     "UNSHIP_RECORDING_DIR",
-    "SHELF_FLAGS_FILE",
-    "K_SERVICE",
+    "UNSHIP_FORGE_URL",
+    "UNSHIP_FORGE_SECRET",
     "VIRTUAL_ENV",
     "UV_PROJECT_ENVIRONMENT",
-    "SHELF_DB",
 )
 
 
@@ -124,6 +123,7 @@ class Version:
     worktree: Path
     env_mode: str
     log: Path
+    target: Replay
     process: subprocess.Popen | None = None
     log_handle: Any = None
     base_url: str = ""
@@ -147,18 +147,14 @@ class Version:
     def env(self, db: Path | None = None) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k not in DROPPED_ENV}
         if db is not None:
-            env["SHELF_DB"] = str(db)
+            env[self.target.database_env] = str(db)
         return env
 
     def start(self, db: Path, app: str = "replay", extra_env: dict[str, str] | None = None) -> None:
         """Serve this version on a free port: the replay app, or the production app."""
         port = _free_port()
         self.base_url = f"http://127.0.0.1:{port}"
-        target = (
-            ["--factory", "app.replay_app:create_replay_app"]
-            if app == "replay"
-            else ["app.main:app"]
-        )
+        target = ["--factory", self.target.app] if app == "replay" else [self.target.serve]
         command = self.python(
             "-m",
             "uvicorn",
@@ -185,7 +181,7 @@ class Version:
             if self.process.poll() is not None:
                 raise StartupError(self, "exited before it was ready")
             try:
-                with urllib.request.urlopen(f"{self.base_url}/healthz", timeout=1):
+                with urllib.request.urlopen(self.base_url + self.target.health, timeout=1):
                     return
             except OSError:
                 time.sleep(0.1)
@@ -248,6 +244,13 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
+def require_replay(target: Replay | None) -> Replay:
+    """The policy's replay section; without one Unship cannot run the app."""
+    if target is None:
+        raise ReplayError("the policy has no project.replay section, so the app cannot be run")
+    return target
+
+
 # -- snapshot ---------------------------------------------------------------------------------
 
 
@@ -257,7 +260,7 @@ def build_snapshot(snapshot: dict[str, str], base: Version, target: Path) -> Non
     kind, _, value = ref.partition(":")
     target.unlink(missing_ok=True)
     if kind == "seed" and value.isdigit():
-        command = base.python("-m", "app.seed", "--db", str(target), "--rng-seed", value)
+        command = base.python("-m", base.target.seed, "--db", str(target), "--rng-seed", value)
         result = subprocess.run(
             command, cwd=base.worktree, env=base.env(), capture_output=True, text=True
         )
@@ -269,16 +272,21 @@ def build_snapshot(snapshot: dict[str, str], base: Version, target: Path) -> Non
         raise ReplayError(f"snapshot {ref!r} is not supported (use seed:<n> or file:<path>)")
 
 
-def seeded_share_tokens(db: Path) -> dict[str, str]:
+def seeded_share_tokens(db: Path, query: str | None) -> dict[str, str]:
     """``sha256(token)`` -> raw share token, for share links that exist in the snapshot."""
+    if not query:
+        return {}
     with sqlite3.connect(db) as conn:
-        rows = conn.execute("SELECT token FROM shares").fetchall()
+        rows = conn.execute(query).fetchall()
     return {hashlib.sha256(t.encode()).hexdigest(): t for (t,) in rows}
 
 
-def known_principals(db: Path) -> set[str]:
+def known_principals(db: Path, query: str | None) -> set[str]:
+    """Token hashes of the users that exist in the snapshot."""
+    if not query:
+        return set()
     with sqlite3.connect(db) as conn:
-        return {h for (h,) in conn.execute("SELECT token_hash FROM users")}
+        return {h for (h,) in conn.execute(query)}
 
 
 # -- replay ------------------------------------------------------------------------------------
@@ -301,8 +309,8 @@ def replay_segment(
     """Replay one segment on fresh database copies."""
     snapshot = workdir / f"segment-{index}-snapshot.db"
     build_snapshot(segment.snapshot, base, snapshot)
-    shares = seeded_share_tokens(snapshot)
-    principals = known_principals(snapshot)
+    shares = seeded_share_tokens(snapshot, base.target.share_tokens)
+    principals = known_principals(snapshot, base.target.principals)
     for version in (base, head):
         db = workdir / f"segment-{index}-{version.name}.db"
         shutil.copyfile(snapshot, db)
@@ -460,17 +468,21 @@ def run_replay(
                 _git(root, "worktree", "remove", "--force", str(path))
             _git(root, "worktree", "add", "--detach", str(path), sha)
             worktrees.append(path)
-            if not (path / "app" / "replay_app.py").exists():
-                raise ReplayError(f"{name} commit {sha[:12]} has no app/replay_app.py")
             report[name]["sha"] = sha
-            log = out / f"{name}.log"
-            log.write_text("")
-            versions.append(Version(name, sha, path, env_mode, log))
-        base, head = versions
-        try:
-            policy = load_policy(base.worktree / ".unship/policy.yml")
+        try:  # the base commit's policy governs both versions
+            policy = load_policy(worktrees[0] / ".unship/policy.yml")
         except PolicyError as error:
             raise ReplayError(f"base commit policy: {error}") from error
+        target = require_replay(policy.project.replay)
+        for name, path in zip(("base", "head"), worktrees, strict=True):
+            sha = report[name]["sha"]
+            file = target.app.split(":")[0].replace(".", "/") + ".py"
+            if not (path / file).exists():
+                raise ReplayError(f"{name} commit {sha[:12]} has no {file}")
+            log = out / f"{name}.log"
+            log.write_text("")
+            versions.append(Version(name, sha, path, env_mode, log, target))
+        base, head = versions
         outcome = Outcome()
         for index, segment in enumerate(segments, 1):
             replay_segment(segment, base, head, workdir, outcome, index)

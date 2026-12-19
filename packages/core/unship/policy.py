@@ -13,6 +13,7 @@ MODES = ("report-only", "supervised", "hands-off")
 DEFAULT_MODE = "report-only"  # a policy without ``mode`` only reports; it changes nothing
 TOMBSTONE_MODES = ("observe", "block")
 _DURATION = re.compile(r"^(\d+)([smhd])$")
+CHECKS: dict[str, Any] = {"checks": []}
 _UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
 
 
@@ -49,6 +50,20 @@ class MergeCriteria:
 
 
 @dataclass(frozen=True)
+class Replay:
+    """How to run the analyzed app for recording and for the replay proof."""
+
+    app: str  # ASGI factory for replay, "module:function"; it trusts the replay headers
+    serve: str  # the production ASGI app, "module:attribute"
+    seed: str  # module run as ``python -m <seed> --db <file> --rng-seed <n>``
+    database_env: str  # environment variable that holds the SQLite database path
+    health: str = "/healthz"
+    principals: str | None = None  # SQL: token hashes of the users in a database
+    share_tokens: str | None = None  # SQL: raw tokens that appear in recorded paths
+    traffic: str | None = None  # module with the load generator's command line
+
+
+@dataclass(frozen=True)
 class Project:
     """What Unship analyzes in the repo, and where its own files live."""
 
@@ -59,6 +74,8 @@ class Project:
     flags_check: str | None = None  # ``module:function`` that reads a flag
     tombstone_registry: str = ".unship/tombstones.json"
     tombstone_import: str = "from unship.runtime import tombstoned"
+    checks: tuple[str, ...] = ()  # shell commands that must pass on every change
+    replay: Replay | None = None
 
 
 @dataclass(frozen=True)
@@ -205,7 +222,7 @@ def _project(value: Any) -> Project:
         value,
         "project",
         required={"source"},
-        optional=frozenset({"tests", "tool_tests", "flags", "tombstones"}),
+        optional=frozenset({"tests", "tool_tests", "flags", "tombstones", "checks", "replay"}),
     )
     flags = _mapping(item.get("flags", {}), "project.flags", set(), frozenset({"file", "check"}))
     if bool(flags.get("file")) != bool(flags.get("check")):
@@ -229,7 +246,26 @@ def _project(value: Any) -> Project:
         tombstone_import=_text(
             tombstones.get("import", defaults.tombstone_import), "project.tombstones.import"
         ),
+        checks=tuple(
+            _text(c, f"project.checks[{i}]")
+            for i, c in enumerate(_list({**CHECKS, **item}, "checks"))
+        ),
+        replay=_replay(item["replay"]) if "replay" in item else None,
     )
+
+
+def _replay(value: Any) -> Replay:
+    item = _mapping(
+        value,
+        "project.replay",
+        required={"app", "serve", "seed", "database_env"},
+        optional=frozenset({"health", "principals", "share_tokens", "traffic"}),
+    )
+    texts = {key: _text(text, f"project.replay.{key}") for key, text in item.items()}
+    for key in ("app", "serve"):
+        if not re.fullmatch(r"[\w.]+:\w+", texts[key]):
+            raise PolicyError(f"project.replay.{key} must look like 'module:name'")
+    return Replay(**texts)
 
 
 def _paths(value: Any, where: str, allow_empty: bool = True) -> tuple[str, ...]:

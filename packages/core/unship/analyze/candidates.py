@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 
 from unship import plugins
 from unship.analyze.evidence import Evidence, Gap, build_evidence
-from unship.analyze.git_history import line_changed_at
+from unship.analyze.git_history import introduced_by, line_changed_at
 from unship.analyze.static_graph import PythonAnalyzer
 from unship.evidence import FILE_NAME, build_document
 from unship.model import Ref, StaticModel, mentioned_in_config
@@ -135,6 +135,9 @@ def map_usage(
         ],
         key=lambda c: (KIND_ORDER[c["kind"]], c["symbol"]),
     )
+    symbols = {t["item"]: t["symbols"] for t in tombstones}
+    for candidate in result["candidates"]:
+        candidate["origin"] = introduced_by(repo, _origin_text(candidate, symbols))
     result["escalated"] = _sorted(
         result["escalated"]
         + [
@@ -151,6 +154,16 @@ def map_usage(
         ]
     )
     return result
+
+
+def _origin_text(candidate: dict[str, Any], tombstoned: dict[str, list[str]]) -> str:
+    """The text whose first appearance in git is the candidate's birth."""
+    kind, symbol = candidate["kind"], candidate["symbol"]
+    if kind in ("endpoint", "function"):
+        code = tombstoned.get(symbol, [candidate["evidence"].get("handler", symbol)])[0]
+        module, name = code.split(":")
+        return f"def {name.split('.')[-1]}(" if name != "*" else module.split(".")[-1]
+    return symbol
 
 
 def _alive(model: StaticModel, evidence: Evidence) -> list[dict[str, Any]]:

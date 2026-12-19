@@ -1,11 +1,16 @@
-"""When code last changed, from ``git blame``; used for the recency window."""
+"""What git knows about a piece of code: when it last changed (``git blame``, for the recency
+window) and which commit introduced it (for its origin story)."""
 
+import re
 import subprocess
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 UNCOMMITTED = "0" * 40
+_PULL = re.compile(r"\(#(\d+)\)\s*$")  # how GitHub titles a squash merge
+_ISSUE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
 
 
 @cache
@@ -35,3 +40,30 @@ def _blame(repo: Path, file: str) -> dict[int, datetime | None]:
 def line_changed_at(repo: Path, file: str, line: int) -> datetime | None:
     """When ``file:line`` last changed; ``None`` if uncommitted or not tracked (treat as new)."""
     return _blame(repo.resolve(), file).get(line)
+
+
+def introduced_by(repo: Path, text: str) -> dict[str, Any] | None:
+    """The oldest commit that added ``text``: its author, date, pull request and issue keys.
+
+    ``None`` when git cannot know: outside git, in a shallow clone, or not committed yet.
+    """
+
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+        return done.stdout if done.returncode == 0 else ""
+
+    if git("rev-parse", "--is-shallow-repository").strip() != "false":
+        return None
+    commits = git("log", "--reverse", "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%b%x1e", f"-S{text}")
+    if not commits.strip():
+        return None
+    sha, author, date, subject, body = commits.split("\x1e")[0].strip("\n").split("\x1f")
+    pull = _PULL.search(subject)
+    return {
+        "commit": sha,
+        "author": author,
+        "date": date,
+        "title": _PULL.sub("", subject).strip(),
+        "pull_request": int(pull.group(1)) if pull else None,
+        "issues": sorted(set(_ISSUE.findall(f"{subject}\n{body}"))),
+    }

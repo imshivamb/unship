@@ -90,6 +90,7 @@ def _candidate(entry: dict[str, Any]) -> dict[str, Any]:
         entry["evidence"],
     )
     item.update({name: entry[name] for name in CANDIDATE_FIELDS})
+    item["origin"] = entry.get("origin")
     return item
 
 

@@ -96,7 +96,20 @@
         "includes": {"type": "array", "items": {"type": "string"}},
         "test_refs": {"type": "array", "items": {"type": "string"}},
         "warnings": {"type": "array", "items": {"type": "string"}},
-        "caveats": {"type": "array", "items": {"type": "string"}}
+        "caveats": {"type": "array", "items": {"type": "string"}},
+        "origin": {
+          "description": "The commit that introduced the code; null when git cannot know.",
+          "type": ["object", "null"],
+          "required": ["commit", "author", "date", "title", "pull_request", "issues"],
+          "properties": {
+            "commit": {"type": "string"},
+            "author": {"type": "string"},
+            "date": {"type": "string", "format": "date-time"},
+            "title": {"type": "string"},
+            "pull_request": {"type": ["integer", "null"]},
+            "issues": {"type": "array", "items": {"type": "string"}}
+          }
+        }
       },
       "if": {"properties": {"verdict": {"const": "candidate"}}},
       "then": {"required": ["phase", "confidence", "includes", "test_refs", "warnings", "caveats"]}

@@ -309,10 +309,13 @@ def _delete_nodes(path: Path, lines: list[str], nodes: list[ast.stmt]) -> None:
         start = min([*decorators, node.lineno]) - 1
         while start > 0 and lines[start - 1].lstrip().startswith("#"):
             start -= 1  # the comment that belongs to the definition
-        end = node.end_lineno
+        above, end = start, node.end_lineno
+        while above > 0 and not lines[above - 1].strip():
+            above -= 1
         while end < len(lines) and not lines[end].strip():
             end += 1
-        del lines[start:end]
+        blank = max(start - above, end - node.end_lineno)  # keep the larger gap
+        lines[above:end] = ["\n"] * blank if above > 0 else []
     path.write_text("".join(lines).rstrip() + "\n")
 
 
@@ -381,19 +384,23 @@ def _drop_unused_imports(path: Path) -> None:
                 text = [f"{head} import (\n", *parts, ")\n"]
         lines[node.lineno - 1 : node.end_lineno] = text
     path.write_text(re.sub(r"\n{4,}", "\n\n\n", "".join(lines)).lstrip("\n"))
-    _tidy_header(path)
+    tidy_header(path)
 
 
-def _tidy_header(path: Path) -> None:
-    """One blank line after the docstring and the imports, unless a definition follows."""
+def tidy_header(path: Path) -> None:
+    """Blank lines after the docstring and the imports, as formatters want them: one, or two
+    before a definition. Needed where an import or a definition went away."""
     lines = path.read_text().splitlines(keepends=True)
     body = ast.parse("".join(lines)).body
     for before, after in reversed(list(zip(body, body[1:], strict=False))):
+        decorators = [d.lineno for d in getattr(after, "decorator_list", [])]
+        gap = lines[before.end_lineno : min([*decorators, after.lineno]) - 1]
         is_header = isinstance(before, ast.Import | ast.ImportFrom | ast.Expr)
-        gap = lines[before.end_lineno : after.lineno - 1]
-        blank = len(gap) > 1 and not any(line.strip() for line in gap)
-        if is_header and blank and not isinstance(after, Definition):
-            lines[before.end_lineno : after.lineno - 1] = ["\n"]
+        if not is_header or any(line.strip() for line in gap):
+            continue
+        wanted = 2 if isinstance(after, Definition) else 1
+        if len(gap) > wanted or (gap and len(gap) < wanted):
+            lines[before.end_lineno : before.end_lineno + len(gap)] = ["\n"] * wanted
     path.write_text("".join(lines))
 
 

@@ -19,6 +19,7 @@ from unship import audit
 from unship.analyze.evidence import load_events
 from unship.analyze.static_graph import analyze
 from unship.policy import Project, load_policy
+from unship.retire.remove import tidy_header
 from unship.retire.tombstone import load_registry, write_registry
 
 
@@ -88,6 +89,7 @@ def _restore(path: Path, qualname: str, ident: str, marker: str, import_line: st
     if "@tombstoned(" not in text:
         text = text.replace(import_line + "\n", "")
     path.write_text(text)
+    tidy_header(path)
 
 
 def _find(tree: ast.Module, qualname: str) -> ast.FunctionDef | ast.AsyncFunctionDef:

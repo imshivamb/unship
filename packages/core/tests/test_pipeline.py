@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -15,10 +16,16 @@ import pytest
 from app.seed import USERS, token_for
 from repo_helpers import GIT, Server, copy_working_tree, git
 from unship import audit
+from unship.analyze.candidates import map_usage
+from unship.analyze.evidence import load_events
 from unship.collect.recordings import obtain
-from unship.evidence import SCHEMA_FILE
+from unship.evidence import SCHEMA_FILE, build_document, items_with
 from unship.pipeline import main
+from unship.policy import load_policy
 from unship.report.forge import sign
+from unship.retire.remove import remove_item
+from unship.retire.tombstone import apply_tombstone, tombstone_id
+from unship.watch.resurrect import reported_hit, resurrect
 
 pytestmark = pytest.mark.ground_truth
 SECRET = "test-secret"
@@ -215,3 +222,37 @@ def test_a_failed_check_closes_the_pull_request(shelf, forge, tmp_path) -> None:
     assert retire(repo, recordings, host, "search_ranking_v2", tmp_path) == 1
     assert host.pulls[1]["state"] == "closed" and host.statuses[-1] == "failure"
     assert forge[-1]["event"] == "failed" and "checks failed" in forge[-1]["data"]["reason"]
+
+
+def test_every_change_leaves_code_that_passes_lint_and_format(origin, tmp_path) -> None:
+    """A repository's own checks must never block a removal, and above all not a restoration."""
+    source, recordings = origin
+    repo = tmp_path / "shelf"
+    subprocess.run([*GIT, "clone", "-q", source, repo], check=True)
+    events = load_events(recordings)
+    start = min(datetime.fromisoformat(e["started_at"]) for e in events if "started_at" in e)
+    now, none = datetime.now(UTC), timedelta(0)
+    policy = load_policy(repo / ".unship/policy.yml")
+    policy = policy.with_windows(observation=now - start, recency=none, grace=none)
+
+    def scan() -> dict:
+        return build_document(map_usage(repo, events, policy, now, []))
+
+    def lint(change: str) -> None:
+        for command in (["check"], ["format", "--diff"]):
+            args = [sys.executable, "-m", "ruff", *command, "."]
+            done = subprocess.run(args, cwd=repo, capture_output=True, text=True)
+            assert done.returncode == 0, (change, done.stdout)
+
+    items = [i["symbol"] for i in items_with(scan(), "candidate") if i["phase"] == "tombstone"]
+    assert len(items) == 6
+    for item in items:
+        for change in ("restore", "remove"):
+            git(repo, "reset", "-q", "--hard")
+            apply_tombstone(repo, scan(), item, "observe", start, 0, policy.project)
+            lint(f"tombstone {item}")
+            if change == "restore":
+                resurrect(repo, tombstone_id(item), reported_hit({}), now, policy.project)
+            else:
+                remove_item(repo, scan(), item, policy)
+            lint(f"{change} {item}")

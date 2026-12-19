@@ -63,8 +63,20 @@ class CodeHost(Protocol):
         checks."""
         ...
 
-    def open_pull_request(self, branch: str, base: str, title: str, body: str) -> str:
-        """Open a pull request from ``branch`` into ``base``; return its URL."""
+    def open_pull_request(self, branch: str, base: str, title: str, body: str) -> dict[str, Any]:
+        """Open a pull request from ``branch`` into ``base``; return ``{"number", "url"}``."""
+        ...
+
+    def merge(self, number: int, sha: str, title: str) -> str:
+        """Merge a pull request whose head is still ``sha``; return the merge commit."""
+        ...
+
+    def close(self, number: int) -> None:
+        """Close a pull request without merging."""
+        ...
+
+    def labels(self, number: int) -> set[str]:
+        """The labels on a pull request, for the hold check."""
         ...
 
     def comment(self, number: int, body: str) -> None:

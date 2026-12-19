@@ -11,6 +11,9 @@ COMMANDS = {
     "scan": ("unship.analyze.candidates", "map recorded usage to retirement candidates"),
     "record": ("unship.collect.recordings", "obtain recordings for a CI job"),
     "tombstone": ("unship.retire.tombstone", "tombstone one candidate"),
+    "retire": ("unship.pipeline", "retire one item: change, pull request, proof, merge"),
+    "merge": ("unship.pipeline", "merge a proven retirement that a human approved"),
+    "restore": ("unship.pipeline", "restore tombstoned code through a pull request"),
     "prove": ("unship.prove.replay", "replay recorded traffic against two commits"),
     "resurrect": ("unship.watch.resurrect", "restore tombstoned code that was called"),
     "tools": ("unship.mcp.cli", "run one Unship tool and print its JSON result"),
@@ -27,6 +30,11 @@ def usage() -> str:
     return "\n".join(lines)
 
 
+def module_commands(module: object) -> tuple[str, ...]:
+    """Subcommands that share one module; it gets the subcommand name as its first argument."""
+    return getattr(module, "SUBCOMMANDS", ())
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one subcommand and return its exit code."""
     args = sys.argv[1:] if argv is None else argv
@@ -39,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     module = importlib.import_module(COMMANDS[command][0])
     sys.argv = [f"unship {command}", *rest]
+    if command in module_commands(module):
+        rest = [command, *rest]
     return module.main(rest) or 0
 
 

@@ -12,7 +12,10 @@ with a ``.unship/`` folder is the repository root, and its policy's
 ``UNSHIP_TOMBSTONES`` overrides the path.
 
 Hits go to the recording session (``unship.tombstone_hit`` lines) when recording is on,
-and to the ``unship.tombstones`` logger otherwise, so a hit is never silent.
+and to the ``unship.tombstones`` logger otherwise, so a hit is never silent. When
+``UNSHIP_FORGE_URL`` and ``UNSHIP_FORGE_SECRET`` are set, the first hit of each tombstone in
+a process is also sent to the Unship Forge app, which starts the resurrection at once. The
+request never waits for it.
 """
 
 import functools
@@ -20,19 +23,25 @@ import inspect
 import json
 import logging
 import os
+import threading
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from starlette.exceptions import HTTPException
 
 from unship.policy import Project, load_policy
+from unship.report import ReportError
+from unship.report.forge import event as forge_event
+from unship.report.forge import send
 
 MODES = ("observe", "block")
 DEFAULT_REGISTRY = Project(source=()).tombstone_registry
 
 _log = logging.getLogger("unship.tombstones")
 _listener: Callable[[dict[str, Any]], None] | None = None
+_alerted: set[str] = set()  # tombstones this process has already reported to Forge
 
 
 class TombstoneBlocked(HTTPException):
@@ -47,6 +56,27 @@ def set_listener(listener: Callable[[dict[str, Any]], None] | None) -> None:
     """Send hits to ``listener`` (the recording session), or back to the logger with None."""
     global _listener
     _listener = listener
+
+
+def _alert(hit: dict[str, Any], item: str) -> None:
+    """Tell the Forge app about the first hit of a tombstone, in the background."""
+    if hit["id"] in _alerted:
+        return
+    if not (os.environ.get("UNSHIP_FORGE_URL") and os.environ.get("UNSHIP_FORGE_SECRET")):
+        return
+    _alerted.add(hit["id"])
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    data = {**hit, "hits": 1, "first": now, "last": now}
+    document = forge_event(os.environ.get("UNSHIP_REPOSITORY"), item, "tombstone_hit", data)
+
+    def deliver() -> None:
+        try:
+            send(document)
+        except ReportError as error:
+            _alerted.discard(hit["id"])  # the next hit tries again
+            _log.error("cannot report the tombstone hit: %s", error)
+
+    threading.Thread(target=deliver, name="unship-alert", daemon=True).start()
 
 
 def registry_path(source_file: Path) -> Path:
@@ -86,6 +116,7 @@ def tombstoned(tombstone_id: str) -> Callable[[Callable], Callable]:
                 _listener(event)
             else:
                 _log.warning("tombstone hit: %s", event)
+            _alert(event, entry["item"])
             if mode == "block":
                 raise TombstoneBlocked(tombstone_id)
 

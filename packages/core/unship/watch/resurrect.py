@@ -104,6 +104,18 @@ def _find(tree: ast.Module, qualname: str) -> ast.FunctionDef | ast.AsyncFunctio
     raise ResurrectError(f"cannot find def {qualname}")
 
 
+def reported_hit(data: dict[str, Any]) -> dict[str, Any]:
+    """The evidence of a hit that the running app reported itself, without a recording."""
+    return {
+        "hits": max(1, int(data.get("hits", 1))),
+        "first": data.get("first"),
+        "last": data.get("last"),
+        "routes": data.get("routes", []),
+        "callers": [],
+        "instances": 1,
+    }
+
+
 def explanation(summary: dict[str, Any]) -> str:
     """Text for the retirement issue, in Simplified Technical English."""
     ev = summary["evidence"]

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/imshivamb/unship/schema/event.v1.json",
+  "title": "Unship lifecycle event, version 1",
+  "description": "One step in the life of one retired item, sent by CI or by the running app.",
+  "type": "object",
+  "required": ["schema", "repo", "item", "event", "at", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "unship.event/v1"},
+    "repo": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {"name": {"type": ["string", "null"]}}
+    },
+    "item": {"type": "string", "description": "The item's symbol, as in the evidence document."},
+    "event": {"enum": ["started", "pull_request", "proof", "merged", "tombstone_hit", "resurrected", "failed"]},
+    "at": {"type": "string", "format": "date-time"},
+    "data": {"type": "object"}
+  }
+}

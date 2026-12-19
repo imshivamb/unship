@@ -1,5 +1,6 @@
 """Helpers for end-to-end tests that need a throwaway git repo and real servers."""
 
+import json
 import os
 import shutil
 import socket
@@ -100,7 +101,14 @@ class Server:
         self.process.wait(timeout=10)
 
     def get(self, path: str, headers: dict[str, str] | None = None):
-        request = urllib.request.Request(self.url + path, headers=headers or {})
+        return self._send(urllib.request.Request(self.url + path, headers=headers or {}))
+
+    def post(self, path: str, body: dict, headers: dict[str, str]):
+        headers = {"Content-Type": "application/json", **headers}
+        data = json.dumps(body).encode()
+        return self._send(urllib.request.Request(self.url + path, data=data, headers=headers))
+
+    def _send(self, request: urllib.request.Request):
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
                 return response.status, response.read()

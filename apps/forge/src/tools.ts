@@ -1,138 +1,156 @@
 /**
- * The Unship actions. The Rovo agent calls them in Rovo chat, and outside agents such as
- * Claude Code call them as MCP tools through the `rovo:mcp` module.
+ * The Unship actions. The Rovo agent calls them in chat, and outside agents such as Claude
+ * Code call them as MCP tools. Each returns JSON text.
  *
- * Product calls run as the person who invoked the action (`asUser`), so they see only what
- * that person may see.
+ * An agent acts for a person: every call first checks what that person may do in the Jira
+ * project that the repository belongs to.
  */
-import api, { route } from '@forge/api';
-import { kvs } from '@forge/kvs';
+import { getConnection } from './connection';
+import * as db from './db';
+import * as jira from './jira';
+import { propose, Refusal } from './lifecycle';
+import { match, safety } from './lookup';
+import { originStory, tell } from './origin';
+import type { EvidenceItem, Scan } from './types';
 
-import { EvidenceSummary, summaryKey } from './summary';
-
-interface ActionPayload {
+interface Payload {
   context?: { cloudId?: string };
   [input: string]: unknown;
 }
 
-/** Keep raw API answers short enough to pass back to an agent. */
-function clip(text: string, limit = 3000): string {
-  return text.length > limit ? `${text.slice(0, limit)}… (${text.length - limit} more characters)` : text;
+const text = (payload: Payload, name: string): string => String(payload[name] ?? '').trim();
+
+/** The scan an agent asks about, after the permission check. */
+async function scanFor(payload: Payload, permission: jira.Permission = 'BROWSE_PROJECTS'): Promise<Scan> {
+  const scan = await db.getScan(text(payload, 'repository') || null);
+  if (!scan) {
+    const known = await db.listRepositories();
+    throw new Refusal(
+      known.length
+        ? `No evidence for that repository. Known repositories: ${known.join(', ')}.`
+        : 'Unship has no evidence yet. Run the unship-scan workflow, or load the demo data on the Unship page in Jira.',
+    );
+  }
+  const project = (await getConnection(scan.repository))?.project;
+  if (!project || !(await jira.userMay(project, permission))) {
+    throw new Refusal(`You do not have the ${permission} permission in the Jira project of ${scan.repository}.`);
+  }
+  return scan;
 }
 
-/** `ping-evidence`: the latest evidence summary received from CI. */
-export async function ping(payload: ActionPayload): Promise<string> {
-  const repository = typeof payload.repository === 'string' && payload.repository ? payload.repository : null;
-  const summary = (await kvs.get(summaryKey(repository))) as EvidenceSummary | undefined;
-  if (!summary) {
-    return repository
-      ? `Unship has received no evidence for ${repository} yet.`
-      : 'Unship has received no evidence yet. Run `unship scan --report forge` in CI.';
+async function oneItem(scan: Scan, target: string): Promise<EvidenceItem> {
+  const found = match(await db.listItems(scan.repository), target);
+  if (found.length !== 1) {
+    throw new Refusal(
+      found.length
+        ? `${target} matches ${found.length} items; name one: ${found.slice(0, 10).map((i) => i.symbol).join(', ')}.`
+        : `The last scan of ${scan.repository} does not know ${target}.`,
+    );
   }
-  return JSON.stringify(summary, null, 2);
+  return found[0];
 }
 
-/** Ask the Teamwork Graph for the pull requests behind `issueAri`; return the raw answer. */
-async function graphPullRequests(issueAri: string): Promise<unknown> {
-  const query = `
-    query unship_origin($cypher: String!, $params: CypherRequestParams) {
-      cypherQuery(query: $cypher, params: $params) { __typename }
-    }`;
-  const cypher =
-    'MATCH (issue:JiraWorkItem {ari: $issue})-[:jira_work_item_links_external_commit]->(c:ExternalCommit)' +
-    '<-[:external_pull_request_has_external_commit]-(pr:ExternalPullRequest) RETURN collect(distinct pr) as prs';
-  try {
-    const response = await api.asUser().requestTeamworkGraph(query, { cypher, params: { issue: issueAri } });
-    return { status: response.status, body: clip(await response.text()) };
-  } catch (error) {
-    return { error: String(error) };
-  }
-}
-
-/** Ask Jira's development information for the pull requests behind `issueId`. */
-async function devInfoPullRequests(issueId: string): Promise<unknown> {
-  try {
-    const response = await api
-      .asUser()
-      .requestJira(
-        route`/rest/dev-status/latest/issue/detail?issueId=${issueId}&applicationType=GitHub&dataType=pullrequest`,
-      );
-    return { status: response.status, body: clip(await response.text()) };
-  } catch (error) {
-    return { error: String(error) };
-  }
-}
-
-/** `explore-origin`: the pull requests linked to one Jira issue, from both sources. */
-export async function origin(payload: ActionPayload): Promise<string> {
-  const issueKey = String(payload.issueKey ?? '').trim().toUpperCase();
-  if (!/^[A-Z][A-Z0-9_]+-\d+$/.test(issueKey)) {
-    return `Not a Jira issue key: ${issueKey || '(empty)'}`;
-  }
-  const issueResponse = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary`);
-  if (!issueResponse.ok) {
-    return `Cannot read ${issueKey}: HTTP ${issueResponse.status}`;
-  }
-  const issue = (await issueResponse.json()) as { id: string; fields: { summary: string } };
-  const cloudId = payload.context?.cloudId;
-  const issueAri = `ari:cloud:jira:${cloudId}:issue/${issue.id}`;
-  const result = {
-    issue: { key: issueKey, id: issue.id, ari: issueAri, summary: issue.fields.summary },
-    teamworkGraph: await graphPullRequests(issueAri),
-    developmentInfo: await devInfoPullRequests(issue.id),
+/** Wrap a tool: refusals become a normal answer, so the agent can explain them. */
+const tool =
+  (run: (payload: Payload) => Promise<unknown>) =>
+  async (payload: Payload): Promise<string> => {
+    try {
+      return JSON.stringify(await run(payload), null, 2);
+    } catch (error) {
+      if (!(error instanceof Refusal)) {
+        console.error('tool failed', error);
+      }
+      return JSON.stringify({ error: error instanceof Refusal ? error.message : 'Unship could not answer.' });
+    }
   };
-  return JSON.stringify(result, null, 2);
-}
 
-const SPACE_NAME = 'Unship';
+/** `is_safe_to_delete`: the check to make before any deletion. */
+export const isSafeToDelete = tool(async (payload) => {
+  const scan = await scanFor(payload);
+  const target = text(payload, 'target');
+  const found = match(await db.listItems(scan.repository), target);
+  if (!found.length) {
+    return {
+      target,
+      verdict: 'unknown',
+      safe: false,
+      why: `The last scan of ${scan.repository} does not know ${target}.`,
+      next: 'Do not delete it on this answer. Scan again or ask a person.',
+    };
+  }
+  const answers = found.slice(0, 25).map((item) => safety(scan, item));
+  return {
+    repository: scan.repository,
+    commit: scan.repo.commit,
+    scanned_at: scan.generated_at,
+    all_safe: answers.length === found.length && answers.every((answer) => answer.safe),
+    matches: found.length,
+    items: answers,
+  };
+});
 
-function escapeXml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+/** `get_evidence`: everything the scan knows about one item. */
+export const getEvidence = tool(async (payload) => {
+  const scan = await scanFor(payload);
+  const item = await oneItem(scan, text(payload, 'target'));
+  const { repository, window, usage, mode } = scan;
+  return { repository, window, usage, mode, item };
+});
 
-/** The retirement page body in Confluence storage format. */
-function retirementPage(symbol: string): string {
-  const name = escapeXml(symbol);
-  return [
-    `<p>Unship retired <code>${name}</code>.</p>`,
-    '<h2>Evidence</h2>',
-    '<p>No production calls in the observation window. No static references outside its own tests.</p>',
-    '<h2>Proof</h2>',
-    '<p>Replay of recorded traffic from a load generator: 0 differences.</p>',
-    '<h2>Receipt</h2>',
-    '<p>Draft page from the Unship app. The full receipt follows when the retirement merges.</p>',
-  ].join('');
-}
+/** `get_origin`: why the code exists. */
+export const getOrigin = tool(async (payload) => {
+  const scan = await scanFor(payload);
+  const item = await oneItem(scan, text(payload, 'target'));
+  const story = await originStory(scan.repository, item, payload.context?.cloudId ?? '');
+  return { symbol: item.symbol, story: tell(story), ...story };
+});
 
-/** `draft-obituary`: create a draft retirement page in the Unship Confluence space. */
-export async function obituary(payload: ActionPayload): Promise<string> {
-  const symbol = String(payload.symbol ?? '').trim();
-  if (!symbol) {
-    return 'Give the retired symbol, for example app.routes.legacy:export_csv.';
+/** `list_candidates`: unused code, best candidates first. */
+export const listCandidates = tool(async (payload) => {
+  const scan = await scanFor(payload);
+  const kind = text(payload, 'kind').toLowerCase();
+  const order = { high: 0, medium: 1, low: 2 };
+  const candidates = (await db.listItems(scan.repository))
+    .filter((item) => item.verdict === 'candidate' && (!kind || item.kind === kind))
+    .sort((a, b) => order[a.confidence ?? 'low'] - order[b.confidence ?? 'low'] || a.symbol.localeCompare(b.symbol));
+  const page = Math.max(1, Number(payload.page) || 1);
+  return {
+    repository: scan.repository,
+    scanned_at: scan.generated_at,
+    total: candidates.length,
+    page,
+    candidates: candidates.slice((page - 1) * 25, page * 25).map((item) => ({
+      symbol: item.symbol,
+      kind: item.kind,
+      confidence: item.confidence,
+      location: `${item.location.file}:${item.location.line}`,
+      also_removes: item.includes,
+      origin: item.origin?.title ?? null,
+    })),
+  };
+});
+
+/** `propose_retirement`: open the Jira issue. A person still has to approve it. */
+export const proposeRetirement = tool(async (payload) => {
+  const scan = await scanFor(payload, 'EDIT_ISSUES');
+  const retirement = await propose(scan, await oneItem(scan, text(payload, 'target')));
+  return {
+    symbol: retirement.symbol,
+    issue: retirement.issue_key,
+    status: retirement.status,
+    next: 'A person approves it in Jira. Unship then changes the code, proves the change and merges it.',
+  };
+});
+
+/** `get_obituary`: what happened to a retired item, with its receipt. */
+export const getObituary = tool(async (payload) => {
+  const scan = await scanFor(payload);
+  const target = text(payload, 'target');
+  const retirement =
+    (await db.findRetirementByIssue(target.toUpperCase())) ?? (await db.findRetirement(scan.repository, target));
+  if (!retirement || retirement.repo !== scan.repository) {
+    throw new Refusal(`There is no retirement of ${target} in ${scan.repository}.`);
   }
-  const spacesResponse = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?limit=250`);
-  if (!spacesResponse.ok) {
-    return `Cannot list Confluence spaces: HTTP ${spacesResponse.status}`;
-  }
-  const spaces = (await spacesResponse.json()) as { results: { id: string; key: string; name: string }[] };
-  const space = spaces.results.find((candidate) => candidate.name === SPACE_NAME);
-  if (!space) {
-    return `There is no Confluence space named ${SPACE_NAME}.`;
-  }
-  const pageResponse = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      spaceId: space.id,
-      status: 'current',
-      title: `Retired: ${symbol}`,
-      body: { representation: 'storage', value: retirementPage(symbol) },
-    }),
-  });
-  const text = await pageResponse.text();
-  if (!pageResponse.ok) {
-    return `Confluence refused the page: HTTP ${pageResponse.status} ${clip(text, 500)}`;
-  }
-  const page = JSON.parse(text) as { id: string; _links?: { base?: string; webui?: string } };
-  return `Created draft page ${page.id} in space ${space.key}: ${page._links?.base ?? ''}${page._links?.webui ?? ''}`;
-}
+  const { symbol, status, issue_key: issue, page_url: page, receipt, proof, pull, reason } = retirement;
+  return { symbol, status, issue, page, receipt, proof: proof?.summary, pull_request: pull?.url, reason };
+});

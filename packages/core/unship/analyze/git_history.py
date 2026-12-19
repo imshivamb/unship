@@ -43,7 +43,8 @@ def line_changed_at(repo: Path, file: str, line: int) -> datetime | None:
 
 
 def introduced_by(repo: Path, text: str | None, file: str) -> dict[str, Any] | None:
-    """The oldest commit that added ``text`` to ``file``, or the file itself without a text: its author, date, pull request and issue keys.
+    """The oldest commit that added ``text`` to ``file``: its author, date, pull request and
+    issue keys. Without a text, the commit that added the file.
 
     ``None`` when git cannot know: outside git, in a shallow clone, or not committed yet.
     """

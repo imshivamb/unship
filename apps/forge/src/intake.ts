@@ -1,94 +1,61 @@
 /**
- * The `scan-intake` web trigger: the one door from a repository's CI into the app.
+ * The `scan-intake` web trigger: the one door into the app from a repository's CI and from a
+ * running application. Every request must be signed with the repository's own secret.
  *
- * Every request must carry the `forge` reporter's signature. Two kinds of body come in:
- * - an evidence document (`schema: unship.evidence/v1`): the app keeps its summary;
- * - a dispatch request (`event: unship.dispatch`): the app starts a GitHub workflow.
+ * Two kinds of body come in: evidence documents (`unship.evidence/v1`) and lifecycle events
+ * (`unship.event/v1`).
  */
 import type { WebTriggerRequest, WebTriggerResponse } from '@forge/api';
-import { kvs } from '@forge/kvs';
 
-import { repositoryDispatch } from './github';
+import { getConnection } from './connection';
+import { getScan, saveScan } from './db';
+import { receive } from './lifecycle';
 import { verify } from './signature';
-import { EvidenceSummary, summaryKey } from './summary';
 
-function header(request: WebTriggerRequest, name: string): string | undefined {
-  return request.headers[name.toLowerCase()]?.[0];
-}
+const header = (request: WebTriggerRequest, name: string): string | undefined => request.headers[name]?.[0];
 
-function reply(statusCode: number, body: Record<string, unknown>): WebTriggerResponse {
-  return {
-    statusCode,
-    headers: { 'Content-Type': ['application/json'] },
-    body: JSON.stringify(body),
-  };
-}
-
-type Item = { verdict?: string };
-
-function summarise(document: Record<string, any>): EvidenceSummary {
-  const verdicts: Record<string, number> = {};
-  for (const item of (document.items ?? []) as Item[]) {
-    const verdict = item.verdict ?? 'unknown';
-    verdicts[verdict] = (verdicts[verdict] ?? 0) + 1;
-  }
-  return {
-    repository: document.repo?.name ?? null,
-    commit: document.repo?.commit ?? null,
-    generatedAt: document.generated_at ?? null,
-    receivedAt: new Date().toISOString(),
-    mode: document.mode ?? null,
-    status: document.status ?? null,
-    verdicts,
-    tombstones: Object.keys(document.tombstones ?? {}).length,
-  };
-}
+const reply = (statusCode: number, body: Record<string, unknown>): WebTriggerResponse => ({
+  statusCode,
+  headers: { 'Content-Type': ['application/json'] },
+  body: JSON.stringify(body),
+});
 
 export async function handler(request: WebTriggerRequest): Promise<WebTriggerResponse> {
   if (request.method !== 'POST') {
     return reply(405, { error: 'POST only' });
   }
-  const secret = process.env.UNSHIP_FORGE_SECRET;
-  if (!secret) {
-    return reply(503, { error: 'the app has no shared secret yet' });
-  }
-  const check = verify(
-    secret,
-    header(request, 'x-unship-timestamp'),
-    header(request, 'x-unship-signature'),
-    request.body ?? '',
-  );
-  if (!check.ok) {
-    return reply(401, { error: check.reason });
-  }
-
   let body: Record<string, any>;
   try {
     body = JSON.parse(request.body);
   } catch {
-    return reply(400, { error: 'body is not JSON' });
+    return reply(400, { error: 'the body is not JSON' });
+  }
+  // The body only says which secret to check; nothing in it is trusted before that check.
+  const repository = typeof body?.repo?.name === 'string' ? body.repo.name : '';
+  const connection = repository ? await getConnection(repository) : undefined;
+  const check = verify(
+    connection?.secret ?? '',
+    header(request, 'x-unship-timestamp'),
+    header(request, 'x-unship-signature'),
+    request.body,
+  );
+  if (!connection || !check.ok) {
+    return reply(401, { error: connection && !check.ok ? check.reason : 'unknown repository or bad signature' });
   }
 
-  if (body.schema === 'unship.evidence/v1') {
-    const summary = summarise(body);
-    await kvs.set(summaryKey(null), summary);
-    if (summary.repository) {
-      await kvs.set(summaryKey(summary.repository), summary);
+  if (body.schema === 'unship.evidence/v1' && Array.isArray(body.items)) {
+    const last = await getScan(repository);
+    if (last && !last.demo && last.generated_at > body.generated_at) {
+      return reply(200, { accepted: false, reason: 'a newer scan is already here' });
     }
-    console.log('evidence received', JSON.stringify(summary));
-    return reply(202, { accepted: 'evidence', summary });
+    await saveScan(repository, body as any);
+    console.log('evidence', repository, body.status, body.items.length, 'items');
+    return reply(202, { accepted: 'evidence', items: body.items.length });
   }
-
-  if (body.event === 'unship.dispatch') {
-    try {
-      const status = await repositoryDispatch(body.repository, body.event_type ?? 'unship', body.payload ?? {});
-      console.log('dispatch sent', body.repository, body.event_type);
-      return reply(202, { accepted: 'dispatch', github: status });
-    } catch (error) {
-      console.error('dispatch failed', String(error));
-      return reply(502, { error: String(error) });
-    }
+  if (body.schema === 'unship.event/v1' && typeof body.item === 'string') {
+    console.log('event', repository, body.item, body.event);
+    await receive(repository, body.item, { event: body.event, at: body.at, data: body.data ?? {} });
+    return reply(202, { accepted: 'event' });
   }
-
-  return reply(400, { error: 'unknown body: expected an evidence document or a dispatch request' });
+  return reply(400, { error: 'expected an evidence document or a lifecycle event' });
 }

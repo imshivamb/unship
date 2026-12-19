@@ -1,91 +1,176 @@
 modules:
+  jira:projectPage:
+    - key: unship-page
+      title: Unship
+      resource: page
+      resolver:
+        function: resolver
+      layout: basic
+  jira:issuePanel:
+    - key: unship-panel
+      title: Unship
+      resource: panel
+      resolver:
+        function: resolver
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
   webtrigger:
     - key: scan-intake
       function: intake
       response:
         type: dynamic
+  trigger:
+    - key: issue-updated
+      function: issue-updated
+      events:
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+  sql:
+    - key: main
+      engine: mysql
   action:
-    - key: ping-evidence
-      name: Latest evidence
-      function: tool-ping
+    - key: is_safe_to_delete
+      name: Is it safe to delete?
+      function: is-safe-to-delete
       actionVerb: GET
       description: >
-        Return a summary of the latest Unship evidence document received from
-        CI: repository, commit, scan time and how many items are candidates,
-        escalated, protected or alive.
+        Check if code is safe to delete, before you delete it. Give a route, a function, a
+        file, a flag or a dependency. Returns dead, alive, protected or unsure for each match,
+        with the production usage and the policy behind the answer, and what to do next.
       inputs:
-        repository:
+        target: &target
+          title: Code
+          type: string
+          required: true
+          description: A symbol such as "POST /imports/pocket" or "app.services.urls:canonical_url", a function name, or a file path.
+        repository: &repository
           title: Repository
           type: string
           required: false
-          description: The GitHub repository as owner/name. Leave empty for the latest
-            scan of any repository.
-    - key: explore-origin
-      name: Explore origin
-      function: tool-origin
+          description: The GitHub repository as owner/name. Leave it empty for the repository scanned last.
+    - key: get_evidence
+      name: Get evidence
+      function: get-evidence
       actionVerb: GET
       description: >
-        Find the GitHub pull requests linked to a Jira issue, through the
-        Teamwork Graph and Jira development information. Use it to explain why a
-        piece of code exists.
+        Get all evidence for one item: the observation window, request and call counts, what
+        refers to it, what would go with it, and the commit that introduced it.
       inputs:
-        issueKey:
-          title: Jira issue key
+        target: *target
+        repository: *repository
+    - key: get_origin
+      name: Get origin story
+      function: get-origin
+      actionVerb: GET
+      description: >
+        Explain why a piece of code exists: the commit and pull request that added it, the
+        Jira issues it was built for, and related pull requests and pages.
+      inputs:
+        target: *target
+        repository: *repository
+    - key: list_candidates
+      name: List candidates
+      function: list-candidates
+      actionVerb: GET
+      description: >
+        List the code that production no longer uses, best candidates first, 25 per page.
+      inputs:
+        kind:
+          title: Kind
           type: string
-          required: true
-          description: The Jira issue key, for example SHELF-1.
-    - key: draft-obituary
-      name: Draft retirement page
-      function: tool-obituary
+          required: false
+          description: Only this kind. One of endpoint, function, flag, dependency, image.
+        page:
+          title: Page
+          type: number
+          required: false
+          description: The page number, from 1.
+        repository: *repository
+    - key: propose_retirement
+      name: Propose retirement
+      function: propose-retirement
       actionVerb: CREATE
       description: >
-        Create a draft retirement page in the Unship Confluence space for one
-        retired item.
+        Open a Jira issue that proposes to retire one unused item. It changes no code: a
+        person must approve the issue first.
       inputs:
-        symbol:
-          title: Symbol
+        target: *target
+        repository: *repository
+    - key: get_obituary
+      name: Get obituary
+      function: get-obituary
+      actionVerb: GET
+      description: >
+        Get the outcome of a retirement: its status, the proof, what was removed, and the link
+        to its Confluence page.
+      inputs:
+        target:
+          title: Item or issue
           type: string
           required: true
-          description: The retired code item, for example app.routes.legacy:export_csv.
+          description: The retired symbol, or the key of its Jira issue.
+        repository: *repository
   rovo:mcp:
     - key: unship-mcp
       name: Unship
-      tools:
-        - ping-evidence
-        - explore-origin
-        - draft-obituary
+      tools: &tools
+        - is_safe_to_delete
+        - get_evidence
+        - get_origin
+        - list_candidates
+        - propose_retirement
+        - get_obituary
   rovo:agent:
     - key: unship-agent
       name: Unship
-      description: Answers questions about code that Unship found unused, and why it exists.
+      description: Knows which code production no longer uses, why it exists, and how to retire it safely.
       prompt: >
-        You are Unship. You help software teams retire code that production no
-        longer uses. Use the Latest evidence action to report what the newest
-        scan found. Use Explore origin to explain why code exists, from the Jira
-        issues and pull requests behind it. Never claim code is safe to delete
-        without evidence from these actions.
+        You are Unship. You help software teams retire code that production no longer uses.
+        Answer only from the results of your actions. Never call code safe to delete without
+        checking it with is_safe_to_delete. When someone asks why code exists, use get_origin
+        and tell the story in two or three sentences, with the issue keys. When code is dead,
+        offer to propose its retirement, and propose it only after the person agrees. When code
+        is alive, protected or unsure, say why and advise to keep it. The traffic in the demo
+        repository is recorded traffic from a load generator; never call it real users. Be
+        brief and use plain words.
       conversationStarters:
-        - What did the latest Unship scan find?
-        - Which pull requests are linked to SHELF-1?
-      actions:
-        - ping-evidence
-        - explore-origin
-        - draft-obituary
+        - What can we safely delete?
+        - Is it safe to delete the Pocket import?
+        - Why does the Excel export exist?
+      actions: *tools
   function:
+    - key: resolver
+      handler: resolver.handler
     - key: intake
       handler: intake.handler
-    - key: tool-ping
-      handler: tools.ping
-    - key: tool-origin
-      handler: tools.origin
-    - key: tool-obituary
-      handler: tools.obituary
+      timeoutSeconds: 55
+    - key: issue-updated
+      handler: triggers.issueUpdated
+    - key: is-safe-to-delete
+      handler: tools.isSafeToDelete
+    - key: get-evidence
+      handler: tools.getEvidence
+    - key: get-origin
+      handler: tools.getOrigin
+    - key: list-candidates
+      handler: tools.listCandidates
+    - key: propose-retirement
+      handler: tools.proposeRetirement
+    - key: get-obituary
+      handler: tools.getObituary
+resources:
+  - key: page
+    path: static/dist/page
+  - key: panel
+    path: static/dist/panel
 permissions:
   scopes:
     - storage:app
     - read:jira-work
+    - write:jira-work
     - read:space:confluence
     - write:page:confluence
+    - search:confluence
     - read:graph:issue:jira
     - read:graph:pull-request:external
     - read:graph:commit:external
@@ -96,15 +181,20 @@ permissions:
       backend:
         - address: https://api.github.com
 app:
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
   rovo:
     tag: unship
-    description: Evidence about unused code, its origin in Jira and GitHub, and retirement pages.
+    description: Checks if code is safe to delete, explains why it exists, and retires it with proof.
     keywords:
       - dead-code
       - code-retirement
       - evidence
   runtime:
     name: nodejs24.x
-    memoryMB: 256
+    memoryMB: 512
     architecture: arm64
   id: ari:cloud:ecosystem::app/8327703c-f7d8-4a39-9b12-29bfb3ceb451

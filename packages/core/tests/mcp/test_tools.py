@@ -160,7 +160,7 @@ def test_apply_resurrection_needs_hits_and_marks_keep(writable) -> None:
 
     result = apply_resurrection_tool(writable, ident, now="2026-10-07T10:00:00+00:00")
     assert result["ok"], result["summary"]
-    assert "Recorded production traffic then called it 1 times" in result["data"]["issue_text"]
+    assert "The running application then called it once" in result["data"]["issue_text"]
     source = (writable.repo / "app/routes/stats.py").read_text()
     assert "# unship: keep (resurrected 2026-10-07" in source and "@tombstoned" not in source
 

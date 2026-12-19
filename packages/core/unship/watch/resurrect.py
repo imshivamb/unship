@@ -60,10 +60,8 @@ def resurrect(
         raise ResurrectError(f"{ident} has no recorded hits; nothing to resurrect")
     model = analyze(repo, project)
     since = entry["since"][:10]
-    marker = (
-        f"# unship: keep (resurrected {now.date()}: {evidence['hits']} hits after "
-        f"tombstoning on {since})"
-    )
+    count = "1 hit" if evidence["hits"] == 1 else f"{evidence['hits']} hits"
+    marker = f"# unship: keep (resurrected {now.date()}: {count} after tombstoning on {since})"
     for symbol in entry["symbols"]:
         path = repo / model.functions[symbol].file
         _restore(path, symbol.split(":")[1], ident, marker, project.tombstone_import)
@@ -119,16 +117,22 @@ def reported_hit(data: dict[str, Any]) -> dict[str, Any]:
 def explanation(summary: dict[str, Any]) -> str:
     """Text for the retirement issue, in Simplified Technical English."""
     ev = summary["evidence"]
-    callers = f"{len(ev['callers'])} different callers" if ev["callers"] else "callers"
+    times = "once" if ev["hits"] == 1 else f"{ev['hits']} times"
+    details = []
+    if ev["first"]:
+        details.append(f"The first call was at {ev['first']}.")
+    if ev["callers"]:
+        details.append(f"Different callers: {len(ev['callers'])}.")
+    if ev["routes"]:
+        details.append(f"The calls came through {', '.join(ev['routes'])}.")
     return "\n".join(
         [
             f"## Resurrected: `{summary['item']}`",
             "",
             f"Unship tombstoned `{summary['item']}` on {summary['since']} in {summary['mode']} "
             "mode.",
-            f"Recorded production traffic then called it {ev['hits']} times.",
-            f"The first call was at {ev['first']}. The last call was at {ev['last']}.",
-            f"The calls came from {callers}, through {', '.join(ev['routes']) or 'internal code'}.",
+            f"The running application then called it {times}.",
+            *details,
             "Unship removed the tombstone. The code works as before.",
             "Unship added this marker, so the code is never proposed again:",
             "",

@@ -406,7 +406,7 @@ def test_year_in_review_tombstoned_hit_in_rare_mode_then_resurrected(tmp_path) -
     evidence = hit_evidence(all_events, summary["id"])
     assert evidence["routes"] == ["GET /stats/year-in-review"]
     result = resurrect(repo, summary["id"], evidence, now, SHELF_PROJECT)
-    assert f"called it {evidence['hits']} times" in explanation(result)
+    assert "called it once" in explanation(result)
 
     # 5. Next mapping run: protected by the keep marker, no tombstone left.
     final = map_usage(repo, events, window, stop)

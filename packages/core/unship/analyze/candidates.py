@@ -200,7 +200,8 @@ def evaluate_tombstones(
     for ident in sorted(registry):
         entry = registry[ident]
         since = datetime.fromisoformat(entry["since"])
-        grace_ends = since + grace
+        watched_from = _watched_from(events, since, now)
+        grace_ends = watched_from + grace
         hits = sorted(
             e["ts"]
             for e in events
@@ -216,7 +217,7 @@ def evaluate_tombstones(
             decision = "waiting"
             detail = f"grace period ends {grace_ends.isoformat(timespec='seconds')}"
         else:
-            gaps = build_evidence(events, since, now).gaps
+            gaps = build_evidence(events, watched_from, now).gaps
             if not gaps:
                 decision = "hard-delete"
                 detail = (
@@ -264,6 +265,15 @@ def evaluate_tombstones(
             }
         )
     return out
+
+
+def _watched_from(events: list[dict[str, Any]], since: datetime, now: datetime) -> datetime:
+    """When the grace period starts: the tombstone's date, or the first recorded run after it
+    when nothing was running then (the tombstoned code was not deployed yet)."""
+    runs = build_evidence(events, since, now).runs
+    if any(r.started_at <= since <= r.ended_at for r in runs):
+        return since
+    return min((r.started_at for r in runs if since <= r.started_at <= now), default=since)
 
 
 def _hard_delete(tombstone: dict[str, Any], registry: str) -> dict[str, Any]:
@@ -1044,6 +1054,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--now", type=datetime.fromisoformat, default=None)
     parser.add_argument("--observation", type=parse_duration, default=None)
     parser.add_argument("--recency", type=parse_duration, default=None)
+    parser.add_argument("--grace", type=parse_duration, default=None)
     parser.add_argument(
         "--window",
         choices=["policy", "recorded"],
@@ -1076,7 +1087,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         observation = now - min(starts)
     policy = load_policy(args.policy or args.repo / ".unship/policy.yml").with_windows(
-        observation=observation, recency=args.recency
+        observation=observation, recency=args.recency, grace=args.grace
     )
     open_refs = json.loads(args.open_refs.read_text()) if args.open_refs else []
     result = map_usage(args.repo, events, policy, now, open_refs, analyzer)

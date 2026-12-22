@@ -64,8 +64,9 @@ class GitHub:
         self._call("POST", f"issues/{number}/comments", {"body": body})
 
     def set_status(self, sha: str, context: str, state: str, description: str) -> None:
-        """Set a commit status check."""
-        data = {"context": context, "state": state, "description": description[:140]}
+        """Set a commit status check. GitHub shows its description as plain text."""
+        plain = description.replace("**", "")[:140]
+        data = {"context": context, "state": state, "description": plain}
         self._call("POST", f"statuses/{sha}", data)
 
     def _call(self, method: str, path: str, data: dict[str, Any] | None = None) -> Any:
